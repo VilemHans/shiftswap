@@ -1,15 +1,37 @@
 <!DOCTYPE html>
-<html lang="cs" class="h-full bg-slate-50">
+<html lang="cs" class="h-full bg-slate-50 dark:bg-slate-950">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Přihlášení — ShiftSwap</title>
+    <title>Přihlášení — Smart Shift-Swap</title>
     <!-- Inter Font -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <script>
+        (function() {
+            var savedTheme = localStorage.getItem('shift_swap_theme');
+            if (savedTheme === 'dark' || (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+                document.documentElement.classList.add('dark');
+            } else {
+                document.documentElement.classList.remove('dark');
+            }
+        })();
+    </script>
     <style>
         body {
             font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -18,31 +40,49 @@
         }
     </style>
 </head>
-<body class="h-full flex flex-col justify-center items-center p-4 bg-slate-50 text-slate-800">
+<body class="h-full flex flex-col justify-center items-center p-4 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 relative transition-colors duration-150">
+
+    <!-- Top right Theme Switcher -->
+    <div class="absolute top-4 right-4">
+        <button id="themeToggleBtn" type="button" onclick="toggleTheme()" aria-label="Přepnout tmavý / světlý režim" title="Přepnout tmavý / světlý režim"
+                class="p-2 rounded-md text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition">
+            <svg id="themeIconSun" class="w-4 h-4 hidden dark:block text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                <circle cx="12" cy="12" r="5"></circle>
+                <line x1="12" y1="1" x2="12" y2="3"></line>
+                <line x1="12" y1="21" x2="12" y2="23"></line>
+                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                <line x1="1" y1="12" x2="3" y2="12"></line>
+                <line x1="21" y1="12" x2="23" y2="12"></line>
+                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+            </svg>
+            <svg id="themeIconMoon" class="w-4 h-4 block dark:hidden text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+            </svg>
+        </button>
+    </div>
 
     <div class="w-full max-w-sm">
         
-        <!-- App Brand Header -->
+        <!-- PŮVODNÍ LOGO & NÁZEV APLIKACE -->
         <div class="text-center mb-6">
-            <div class="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-slate-900 text-white mb-3 shadow-xs">
-                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="17 1 21 5 17 9"></polyline>
-                    <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
-                    <polyline points="7 23 3 19 7 15"></polyline>
-                    <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+            <div class="inline-flex items-center justify-center w-11 h-11 rounded-2xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-violet-600 text-white mb-3 shadow-md shadow-indigo-500/25">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path>
                 </svg>
             </div>
-            <h1 class="text-lg font-semibold text-slate-900 tracking-tight">ShiftSwap</h1>
-            <p class="text-xs text-slate-500 mt-0.5">Přihlaste se ke svému pracovnímu účtu</p>
+            <h1 class="text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">Smart Shift-Swap</h1>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Přihlaste se ke svému pracovnímu účtu</p>
         </div>
 
         <!-- Login Card -->
-        <div class="bg-white p-6 sm:p-7 rounded-lg border border-slate-200 shadow-sm">
+        <div class="bg-white dark:bg-slate-900 p-6 sm:p-7 rounded-lg border border-slate-200 dark:border-slate-800 shadow-sm transition-colors">
             
             {% if form.errors %}
-                <div class="mb-4 p-3 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                <div class="mb-4 p-3 rounded-md bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
                     <div class="font-medium">Chyba při přihlášení</div>
-                    <div class="mt-0.5 text-[11px] text-rose-600">
+                    <div class="mt-0.5 text-[11px] text-rose-600 dark:text-rose-400">
                         Zadané uživatelské jméno nebo heslo není správné.
                     </div>
                 </div>
@@ -52,31 +92,31 @@
                 {% csrf_token %}
                 
                 <div>
-                    <label for="id_username" class="block text-xs font-medium text-slate-700 mb-1">
+                    <label for="id_username" class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                         Uživatelské jméno
                     </label>
                     <input type="text" name="username" id="id_username" required autofocus
                            value="{{ form.username.value|default:'' }}"
-                           class="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-800 transition"
+                           class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition"
                            placeholder="např. jan">
                 </div>
 
                 <div>
                     <div class="flex items-center justify-between mb-1">
-                        <label for="id_password" class="block text-xs font-medium text-slate-700">
+                        <label for="id_password" class="block text-xs font-medium text-slate-700 dark:text-slate-300">
                             Heslo
                         </label>
                     </div>
                     <input type="password" name="password" id="id_password" required
-                           class="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-800 transition"
+                           class="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition"
                            placeholder="••••••••">
                 </div>
 
                 <div class="pt-2">
                     <button type="submit"
-                            class="w-full flex items-center justify-center gap-1.5 py-2 px-4 rounded-md bg-slate-900 hover:bg-slate-800 active:bg-slate-950 text-white text-xs font-semibold tracking-wide transition shadow-2xs">
+                            class="w-full flex items-center justify-center gap-1.5 py-2 px-4 rounded-md bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-semibold tracking-wide transition shadow-2xs">
                         <span>Přihlásit se</span>
-                        <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                        <svg class="w-3.5 h-3.5 text-slate-400 dark:text-white/80" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                             <line x1="5" y1="12" x2="19" y2="12"></line>
                             <polyline points="12 5 19 12 12 19"></polyline>
                         </svg>
@@ -85,38 +125,38 @@
             </form>
 
             <!-- Quick fill demo users -->
-            <div class="mt-5 pt-4 border-t border-slate-100">
-                <div class="text-[11px] font-medium text-slate-500 mb-2">Rychlé vyplnění testovacího účtu:</div>
+            <div class="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800">
+                <div class="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-2">Rychlé vyplnění testovacího účtu:</div>
                 <div class="grid grid-cols-2 gap-1.5 text-xs">
                     <button type="button" onclick="fillCredentials('jan', 'heslo123')"
-                            class="px-2.5 py-1.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-left transition flex items-center justify-between">
-                        <span class="font-medium text-slate-900">jan</span>
+                            class="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-left transition flex items-center justify-between">
+                        <span class="font-medium text-slate-900 dark:text-white">jan</span>
                         <span class="text-[10px] text-slate-400">směny</span>
                     </button>
                     <button type="button" onclick="fillCredentials('petr', 'heslo123')"
-                            class="px-2.5 py-1.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-left transition flex items-center justify-between">
-                        <span class="font-medium text-slate-900">petr</span>
+                            class="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-left transition flex items-center justify-between">
+                        <span class="font-medium text-slate-900 dark:text-white">petr</span>
                         <span class="text-[10px] text-slate-400">burza</span>
                     </button>
                     <button type="button" onclick="fillCredentials('admin', 'heslo123')"
-                            class="px-2.5 py-1.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-left transition flex items-center justify-between">
-                        <span class="font-medium text-slate-900">admin</span>
+                            class="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-left transition flex items-center justify-between">
+                        <span class="font-medium text-slate-900 dark:text-white">admin</span>
                         <span class="text-[10px] text-slate-400">manažer</span>
                     </button>
                     <button type="button" onclick="fillCredentials('vilem', 'heslo123')"
-                            class="px-2.5 py-1.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-left transition flex items-center justify-between">
-                        <span class="font-medium text-slate-900">vilem</span>
+                            class="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-left transition flex items-center justify-between">
+                        <span class="font-medium text-slate-900 dark:text-white">vilem</span>
                         <span class="text-[10px] text-slate-400">účet</span>
                     </button>
                 </div>
-                <div class="text-[10px] text-slate-400 mt-2 text-center">Heslo pro všechny účty: <strong class="text-slate-600 font-mono">heslo123</strong></div>
+                <div class="text-[10px] text-slate-400 dark:text-slate-500 mt-2 text-center">Heslo pro všechny účty: <strong class="text-slate-600 dark:text-slate-300 font-mono">heslo123</strong></div>
             </div>
 
         </div>
 
         <!-- Card Footer -->
-        <div class="text-center mt-5 text-xs text-slate-400">
-            ShiftSwap v2.0 · Systém pro interní výměnu pracovních směn
+        <div class="text-center mt-5 text-xs text-slate-400 dark:text-slate-500">
+            Smart Shift-Swap · Systém pro interní výměnu pracovních směn
         </div>
 
     </div>
@@ -125,6 +165,18 @@
         function fillCredentials(username, password) {
             document.getElementById('id_username').value = username;
             document.getElementById('id_password').value = password;
+        }
+
+        function toggleTheme() {
+            const html = document.documentElement;
+            const isDark = html.classList.contains('dark');
+            if (isDark) {
+                html.classList.remove('dark');
+                localStorage.setItem('shift_swap_theme', 'light');
+            } else {
+                html.classList.add('dark');
+                localStorage.setItem('shift_swap_theme', 'dark');
+            }
         }
     </script>
 
