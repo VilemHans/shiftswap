@@ -1,0 +1,1083 @@
+<!DOCTYPE html>
+<html lang="cs" class="h-full bg-slate-50">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ShiftSwap — Správa a výměna směn</title>
+    <!-- Inter Font -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FullCalendar -->
+    <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.10/index.global.min.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                    },
+                    colors: {
+                        brand: {
+                            50: '#f8fafc',
+                            100: '#f1f5f9',
+                            500: '#475569',
+                            800: '#1e293b',
+                            900: '#0f172a',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+        }
+
+        /* FullCalendar - Linear / Notion minimalist styling */
+        .fc {
+            --fc-border-color: #e2e8f0;
+            --fc-button-bg-color: #ffffff;
+            --fc-button-border-color: #cbd5e1;
+            --fc-button-text-color: #1e293b;
+            --fc-button-hover-bg-color: #f8fafc;
+            --fc-button-hover-border-color: #94a3b8;
+            --fc-button-active-bg-color: #0f172a;
+            --fc-button-active-border-color: #0f172a;
+            --fc-button-active-text-color: #ffffff;
+            --fc-today-bg-color: #f8fafc;
+            font-family: inherit;
+        }
+        .fc .fc-toolbar {
+            flex-wrap: wrap;
+            gap: 0.75rem;
+            margin-bottom: 1.25rem !important;
+            align-items: center;
+        }
+        .fc .fc-toolbar-title {
+            font-size: 1.125rem !important;
+            font-weight: 600 !important;
+            color: #0f172a !important;
+            letter-spacing: -0.015em;
+        }
+        .fc .fc-button {
+            border-radius: 6px !important;
+            padding: 0.35rem 0.75rem !important;
+            font-weight: 500 !important;
+            font-size: 0.8125rem !important;
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+            transition: all 0.15s ease;
+            text-transform: capitalize;
+        }
+        .fc .fc-button-primary:not(:disabled).fc-button-active {
+            background-color: #0f172a !important;
+            border-color: #0f172a !important;
+            color: #ffffff !important;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.15);
+        }
+        .fc .fc-event {
+            border-radius: 4px;
+            padding: 2px 6px;
+            font-weight: 500;
+            font-size: 0.75rem;
+            border: none;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+            cursor: pointer;
+            transition: opacity 0.15s ease;
+        }
+        .fc .fc-event:hover {
+            opacity: 0.9;
+        }
+        .fc-theme-standard td, .fc-theme-standard th {
+            border-color: #f1f5f9;
+        }
+        .fc .fc-col-header-cell-cushion {
+            font-weight: 600;
+            color: #64748b;
+            padding: 8px 0;
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+        .fc .fc-daygrid-day-number {
+            font-weight: 500;
+            color: #475569;
+            padding: 4px 6px;
+            font-size: 0.8125rem;
+        }
+        .fc .fc-day-today {
+            background-color: #f8fafc !important;
+        }
+        .fc .fc-daygrid-day-top {
+            flex-direction: row;
+        }
+
+        /* Drawer list active state */
+        .drawer-nav-item {
+            position: relative;
+            transition: all 0.15s ease;
+        }
+        .drawer-nav-item:hover {
+            background-color: #f1f5f9;
+        }
+        .drawer-nav-item.active {
+            background-color: #f1f5f9;
+            color: #0f172a;
+            font-weight: 600;
+        }
+        .drawer-nav-item.active::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            top: 15%;
+            bottom: 15%;
+            width: 3px;
+            border-radius: 0 2px 2px 0;
+            background-color: #0f172a;
+        }
+
+        /* Custom scrollbar */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+    </style>
+</head>
+<body class="h-full flex flex-col bg-slate-50 text-slate-800 antialiased">
+
+    <!-- TOP HEADER / NAV -->
+    <header class="sticky top-0 z-30 bg-white border-b border-slate-200">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
+            
+            <!-- Left: Drawer Toggle & App Branding -->
+            <div class="flex items-center gap-3 sm:gap-4">
+                <!-- Hamburger menu button (3 lines) -->
+                <button id="drawerToggleBtn" type="button" aria-label="Otevřít navigaci" aria-expanded="false"
+                        class="p-2 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition focus:outline-none focus:ring-2 focus:ring-slate-900/10">
+                    <span class="sr-only">Menu</span>
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                        <line x1="3" y1="6" x2="21" y2="6"></line>
+                        <line x1="3" y1="12" x2="21" y2="12"></line>
+                        <line x1="3" y1="18" x2="21" y2="18"></line>
+                    </svg>
+                </button>
+
+                <!-- Divider -->
+                <div class="h-4 w-px bg-slate-200 hidden sm:block"></div>
+
+                <!-- App Brand -->
+                <a href="{% url 'dashboard' %}" class="flex items-center gap-2.5 group">
+                    <div class="w-7 h-7 rounded-md bg-slate-900 text-white flex items-center justify-center font-bold text-xs shadow-xs">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="17 1 21 5 17 9"></polyline>
+                            <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+                            <polyline points="7 23 3 19 7 15"></polyline>
+                            <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+                        </svg>
+                    </div>
+                    <span class="font-semibold text-sm text-slate-900 tracking-tight">ShiftSwap</span>
+                </a>
+
+                <!-- View Badge Indicator -->
+                <div id="currentViewBadge" class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-xs font-medium text-slate-700">
+                    <span class="w-1.5 h-1.5 rounded-full bg-slate-900"></span>
+                    <span id="currentViewBadgeText">Všechny sekce</span>
+                </div>
+            </div>
+
+            <!-- Center: Quick View Filter Pills (Desktop shortcut) -->
+            <div class="hidden lg:flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600">
+                <button type="button" onclick="switchView('all')" class="quick-pill px-3 py-1 rounded-md transition text-slate-900 bg-white shadow-2xs font-semibold" data-pill-view="all">
+                    Vše
+                </button>
+                <button type="button" onclick="switchView('shifts')" class="quick-pill px-3 py-1 rounded-md transition hover:text-slate-900" data-pill-view="shifts">
+                    Moje směny
+                    {% if shifts %}
+                        <span class="ml-1 text-[10px] text-slate-500 font-normal">({{ shifts|length }})</span>
+                    {% endif %}
+                </button>
+                <button type="button" onclick="switchView('market')" class="quick-pill px-3 py-1 rounded-md transition hover:text-slate-900" data-pill-view="market">
+                    Burza
+                    {% if market_shifts %}
+                        <span class="ml-1 text-[10px] text-amber-700 font-semibold">({{ market_shifts|length }})</span>
+                    {% endif %}
+                </button>
+                <button type="button" onclick="switchView('calendar')" class="quick-pill px-3 py-1 rounded-md transition hover:text-slate-900" data-pill-view="calendar">
+                    Kalendář
+                </button>
+            </div>
+
+            <!-- Right: User workspace badge & Logout -->
+            <div class="flex items-center gap-3">
+                <!-- User Chip -->
+                <div class="flex items-center gap-2 py-1 px-2.5 rounded-md bg-slate-100 border border-slate-200">
+                    <div class="w-5 h-5 rounded bg-slate-800 text-white flex items-center justify-center text-[10px] font-semibold uppercase">
+                        {{ request.user.username|slice:":2" }}
+                    </div>
+                    <div class="flex items-center gap-1.5 text-xs">
+                        <span class="font-semibold text-slate-900">{{ request.user.username }}</span>
+                        {% if user_profile and user_profile.company %}
+                            <span class="text-slate-400">·</span>
+                            <span class="text-slate-500 hidden sm:inline">{{ user_profile.company.name }}</span>
+                        {% endif %}
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 ml-0.5" title="Přihlášen"></span>
+                    </div>
+                </div>
+
+                <!-- Logout Link -->
+                <a href="{% url 'logout' %}" 
+                   class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-transparent hover:border-slate-200 transition">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path>
+                    </svg>
+                    <span class="hidden sm:inline">Odhlásit</span>
+                </a>
+            </div>
+
+        </div>
+    </header>
+
+    <!-- SLIDE-OVER DRAWER NAVIGATION -->
+    <div id="drawerOverlay" class="fixed inset-0 bg-slate-900/30 backdrop-blur-xs z-40 opacity-0 pointer-events-none transition-opacity duration-200 ease-out"></div>
+
+    <aside id="drawerSidebar" aria-label="Navigační panel"
+           class="fixed top-0 left-0 h-full w-80 max-w-[85vw] bg-white border-r border-slate-200 shadow-xl z-50 transform -translate-x-full transition-transform duration-200 ease-out flex flex-col">
+        
+        <!-- Drawer Header -->
+        <div class="p-4 border-b border-slate-200 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+                <div class="w-7 h-7 rounded-md bg-slate-900 text-white flex items-center justify-center font-bold text-xs">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="17 1 21 5 17 9"></polyline>
+                        <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+                        <polyline points="7 23 3 19 7 15"></polyline>
+                        <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h2 class="font-semibold text-sm text-slate-900 leading-none">ShiftSwap</h2>
+                    <p class="text-[11px] text-slate-500 mt-0.5">Navigace v aplikaci</p>
+                </div>
+            </div>
+            
+            <button id="drawerCloseBtn" type="button" aria-label="Zavřít menu"
+                    class="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"></path>
+                </svg>
+            </button>
+        </div>
+
+        <!-- User profile summary card in drawer -->
+        <div class="p-4 border-b border-slate-100 bg-slate-50/70">
+            <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-md bg-slate-900 text-white flex items-center justify-center text-xs font-semibold uppercase">
+                    {{ request.user.username|slice:":2" }}
+                </div>
+                <div class="flex-1 min-w-0">
+                    <div class="text-xs font-semibold text-slate-900 truncate">{{ request.user.username }}</div>
+                    <div class="text-[11px] text-slate-500 truncate">
+                        {% if user_profile %}
+                            {{ user_profile.get_role_display|default:"Zaměstnanec" }}
+                            {% if user_profile.company %} · {{ user_profile.company.name }}{% endif %}
+                        {% else %}
+                            Zaměstnanec
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <!-- Mini stats count -->
+            <div class="grid grid-cols-2 gap-2 mt-3 text-center">
+                <div class="bg-white p-2 rounded border border-slate-200">
+                    <div class="text-[10px] font-medium text-slate-500 uppercase tracking-wider">Moje směny</div>
+                    <div class="text-sm font-semibold text-slate-900 mt-0.5">{{ shifts|length }}</div>
+                </div>
+                <div class="bg-white p-2 rounded border border-slate-200">
+                    <div class="text-[10px] font-medium text-slate-500 uppercase tracking-wider">Burza směn</div>
+                    <div class="text-sm font-semibold text-amber-700 mt-0.5">{{ market_shifts|length }}</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Navigation items list -->
+        <nav class="flex-1 p-3 overflow-y-auto space-y-1 text-xs">
+            <div class="px-2 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Pohledy</div>
+
+            <!-- Vše -->
+            <button type="button" onclick="switchView('all'); closeDrawer();" data-drawer-view="all"
+                    class="drawer-nav-item w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700">
+                <div class="flex items-center gap-2.5">
+                    <svg class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
+                        <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                        <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                        <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+                        <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+                    </svg>
+                    <span>Kompletní přehled</span>
+                </div>
+                <span class="text-[10px] text-slate-400">Vše</span>
+            </button>
+
+            <!-- Moje směny -->
+            <button type="button" onclick="switchView('shifts'); closeDrawer();" data-drawer-view="shifts"
+                    class="drawer-nav-item w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700">
+                <div class="flex items-center gap-2.5">
+                    <svg class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
+                    </svg>
+                    <span>Moje směny</span>
+                </div>
+                <span class="px-1.5 py-0.5 text-[10px] font-medium rounded bg-slate-200 text-slate-700">
+                    {{ shifts|length }}
+                </span>
+            </button>
+
+            <!-- Kalendář -->
+            <button type="button" onclick="switchView('calendar'); closeDrawer();" data-drawer-view="calendar"
+                    class="drawer-nav-item w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700">
+                <div class="flex items-center gap-2.5">
+                    <svg class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
+                        <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                        <line x1="16" y1="2" x2="16" y2="6"></line>
+                        <line x1="8" y1="2" x2="8" y2="6"></line>
+                        <line x1="3" y1="10" x2="21" y2="10"></line>
+                    </svg>
+                    <span>Kalendář směn</span>
+                </div>
+            </button>
+
+            <!-- Burza směn -->
+            <button type="button" onclick="switchView('market'); closeDrawer();" data-drawer-view="market"
+                    class="drawer-nav-item w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700">
+                <div class="flex items-center gap-2.5">
+                    <svg class="w-4 h-4 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"></path>
+                    </svg>
+                    <span>Směny k výměně</span>
+                </div>
+                {% if market_shifts %}
+                    <span class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-100 text-amber-800 border border-amber-200">
+                        {{ market_shifts|length }}
+                    </span>
+                {% endif %}
+            </button>
+        </nav>
+
+        <!-- Drawer Footer -->
+        <div class="p-3 border-t border-slate-200 bg-slate-50 text-[11px] text-slate-500 flex items-center justify-between">
+            <div class="flex items-center gap-1.5">
+                <span class="px-1 py-0.5 bg-white border border-slate-200 rounded text-[10px] font-mono text-slate-600">M</span>
+                <span>Menu</span>
+                <span class="px-1 py-0.5 bg-white border border-slate-200 rounded text-[10px] font-mono text-slate-600 ml-1">ESC</span>
+                <span>Zavřít</span>
+            </div>
+            <a href="{% url 'logout' %}" class="text-rose-600 hover:text-rose-700 font-medium">Odhlásit se</a>
+        </div>
+    </aside>
+
+    <!-- MAIN APP CONTAINER -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+        <!-- Top Notification Banner for pending requests to take MY shifts -->
+        {% if pending_requests %}
+        <div class="mb-6 p-4 rounded-lg bg-amber-50 border border-amber-200">
+            <div class="flex items-start gap-3">
+                <div class="w-7 h-7 rounded bg-amber-500 text-white flex items-center justify-center shrink-0 mt-0.5">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <line x1="12" y1="8" x2="12" y2="12"></line>
+                        <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                    </svg>
+                </div>
+                <div class="flex-1 min-w-0">
+                    <div class="flex items-center gap-2">
+                        <h2 class="text-xs font-semibold text-amber-950 uppercase tracking-wide">
+                            Nové žádosti o vaši směnu
+                        </h2>
+                        <span class="bg-amber-200 text-amber-900 text-[10px] font-bold px-1.5 py-0.5 rounded">
+                            {{ pending_requests|length }}
+                        </span>
+                    </div>
+                    <p class="text-xs text-amber-800 mt-0.5">
+                        Kolega má zájem o vaši nabízenou směnu. Po schválení bude směna oficiálně převedena na kolegu:
+                    </p>
+
+                    <div class="mt-3 space-y-2">
+                        {% for req in pending_requests %}
+                            <div class="bg-white p-3 rounded-md border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                                <div>
+                                    <div class="font-semibold text-slate-900">
+                                        {{ req.accepted_by.username }}
+                                        <span class="font-normal text-slate-600">žádá o směnu:</span>
+                                        <span class="font-medium text-slate-800 ml-1">
+                                            {{ req.shift.start_time|date:"d.m.Y H:i" }} – {{ req.shift.end_time|date:"H:i" }}
+                                        </span>
+                                    </div>
+                                    {% if req.shift.note %}
+                                        <div class="text-[11px] text-slate-500 mt-0.5">Poznámka: {{ req.shift.note }}</div>
+                                    {% endif %}
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <a href="{% url 'approve_request' req.id %}"
+                                       onclick="return confirm('Opravdu chcete tuto směnu oficiálně předat kolegovi {{ req.accepted_by.username }}?');"
+                                       class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs transition shadow-2xs">
+                                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                            <polyline points="20 6 9 17 4 12"></polyline>
+                                        </svg>
+                                        <span>Předat směnu tomuto kolegovi</span>
+                                    </a>
+                                </div>
+                            </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+
+        <!-- Active View Banner (Shows when filtered to a single section) -->
+        <div id="viewBanner" class="hidden mb-4 p-3 rounded-md bg-white border border-slate-200 flex items-center justify-between text-xs">
+            <div class="flex items-center gap-2 text-slate-600">
+                <span class="font-medium text-slate-900" id="viewBannerTitle">Moje směny</span>
+                <span class="text-slate-400">·</span>
+                <span class="text-slate-500">Zobrazen pouze vybraný modul</span>
+            </div>
+            <button type="button" onclick="switchView('all')"
+                    class="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition">
+                Zobrazit vše
+            </button>
+        </div>
+
+        <!-- MAIN GRID / SECTIONS -->
+        <div class="space-y-6">
+
+            <!-- 1. SEKCE: MOJE NADCHÁZEJÍCÍ SMĚNY -->
+            <section id="section-shifts" class="view-section bg-white rounded-lg border border-slate-200 shadow-2xs">
+                
+                <!-- Section Header -->
+                <div class="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between gap-4">
+                    <div class="flex items-center gap-3">
+                        <div class="w-8 h-8 rounded-md bg-slate-100 text-slate-700 flex items-center justify-center">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
+                                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                                <line x1="16" y1="2" x2="16" y2="6"></line>
+                                <line x1="8" y1="2" x2="8" y2="6"></line>
+                                <line x1="3" y1="10" x2="21" y2="10"></line>
+                            </svg>
+                        </div>
+                        <div>
+                            <h2 class="text-sm font-semibold text-slate-900 leading-none">Moje nadcházející směny</h2>
+                            <p class="text-xs text-slate-500 mt-1">Přehled směn, na které jste aktuálně rozepsáni</p>
+                        </div>
+                    </div>
+                    {% if shifts %}
+                        <span class="px-2 py-0.5 rounded text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                            {{ shifts|length }} směn
+                        </span>
+                    {% endif %}
+                </div>
+
+                <!-- Section Content / List -->
+                {% if shifts %}
+                    <div class="divide-y divide-slate-100">
+                        {% for shift in shifts %}
+                            <div class="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition">
+                                
+                                <!-- Shift Info -->
+                                <div class="flex items-start gap-3">
+                                    <div class="w-2 self-stretch rounded-full {% if shift.status == 'offered' %}bg-amber-400{% else %}bg-slate-800{% endif %}"></div>
+                                    <div>
+                                        <div class="flex items-center gap-2 flex-wrap">
+                                            <span class="font-semibold text-sm text-slate-900">
+                                                {{ shift.start_time|date:"d.m.Y H:i" }} – {{ shift.end_time|date:"H:i" }}
+                                            </span>
+                                            
+                                            <!-- Status Tag -->
+                                            {% if shift.status == 'offered' %}
+                                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                                                    <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                                                    {{ shift.get_status_display }}
+                                                </span>
+                                            {% else %}
+                                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                                                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                                    {{ shift.get_status_display }}
+                                                </span>
+                                            {% endif %}
+                                        </div>
+
+                                        <p class="text-xs text-slate-500 mt-1 flex items-center gap-1.5">
+                                            <span>Poznámka:</span>
+                                            <span class="text-slate-700 font-medium">{{ shift.note|default:"Bez poznámky" }}</span>
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <!-- Actions -->
+                                <div class="flex items-center gap-2 self-end sm:self-auto">
+                                    {% if shift.status == 'assigned' %}
+                                        <a href="{% url 'offer_shift' shift.id %}" 
+                                           onclick="return confirm('Opravdu chcete tuto směnu nabídnout k výměně?');"
+                                           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 border border-slate-300 text-xs font-medium transition shadow-2xs">
+                                            <svg class="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path>
+                                            </svg>
+                                            <span>Nabídnout k výměně</span>
+                                        </a>
+                                    {% elif shift.status == 'offered' %}
+                                        <a href="{% url 'cancel_offer' shift.id %}" 
+                                           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-slate-200 hover:border-rose-200 text-xs font-medium transition shadow-2xs">
+                                            <svg class="w-3.5 h-3.5 text-slate-400 group-hover:text-rose-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                                <line x1="18" y1="6" x2="6" y2="18"></line>
+                                                <line x1="6" y1="6" x2="18" y2="18"></line>
+                                            </svg>
+                                            <span>Vzít zpět</span>
+                                        </a>
+                                    {% endif %}
+                                </div>
+
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <div class="p-8 text-center">
+                        <div class="w-10 h-10 rounded-md bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-2">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
+                                <circle cx="12" cy="12" r="10"></circle>
+                                <polyline points="12 6 12 12 14 14"></polyline>
+                            </svg>
+                        </div>
+                        <p class="text-xs font-semibold text-slate-700">Nemáte přiřazené žádné směny</p>
+                        <p class="text-[11px] text-slate-500 mt-0.5">Všechny nadcházející směny se zobrazí zde.</p>
+                    </div>
+                {% endif %}
+
+            </section>
+
+            <!-- 2. SEKCE: BURZA SMĚN (Volné směny k převzetí) -->
+            <section id="section-market" class="view-section bg-white rounded-lg border border-slate-200 shadow-2xs">
+                
+                <!-- Section Header -->
+                <div class="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between gap-4">
+                    <div class="flex items-center gap-3">
+                        <div class="w-8 h-8 rounded-md bg-amber-50 text-amber-700 flex items-center justify-center border border-amber-100">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"></path>
+                            </svg>
+                        </div>
+                        <div>
+                            <h2 class="text-sm font-semibold text-slate-900 leading-none">Burza směn (Volné směny od kolegů)</h2>
+                            <p class="text-xs text-slate-500 mt-1">Směny nabízené ostatními zaměstnanci, které si můžete převzít</p>
+                        </div>
+                    </div>
+                    {% if market_shifts %}
+                        <span class="px-2 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                            {{ market_shifts|length }} k dispozici
+                        </span>
+                    {% endif %}
+                </div>
+
+                <!-- Section Content / List -->
+                {% if market_shifts %}
+                    <div class="divide-y divide-slate-100">
+                        {% for shift in market_shifts %}
+                            <div class="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition {% if shift.is_requested %}bg-amber-50/30{% endif %}">
+                                
+                                <!-- Shift Info -->
+                                <div class="flex items-start gap-3">
+                                    <div class="w-8 h-8 rounded bg-slate-100 text-slate-700 flex items-center justify-center font-semibold text-xs shrink-0 mt-0.5 border border-slate-200">
+                                        {{ shift.user.username|slice:":2"|upper }}
+                                    </div>
+                                    <div>
+                                        <div class="flex items-center gap-2 flex-wrap">
+                                            <span class="font-semibold text-sm text-slate-900">
+                                                {{ shift.user.username }} – {{ shift.start_time|date:"d.m.Y H:i" }} - {{ shift.end_time|date:"H:i" }}
+                                            </span>
+
+                                            {% if shift.is_requested %}
+                                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-100 text-amber-900 border border-amber-300">
+                                                    <span class="w-1.5 h-1.5 rounded-full bg-amber-600"></span>
+                                                    Zažádáno o směnu
+                                                </span>
+                                            {% else %}
+                                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                                    K dispozici
+                                                </span>
+                                            {% endif %}
+                                        </div>
+
+                                        <p class="text-xs text-slate-500 mt-1 flex items-center gap-1.5">
+                                            <span>Poznámka:</span>
+                                            <span class="text-slate-700 font-medium">{{ shift.note|default:"Bez poznámky" }}</span>
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <!-- Actions -->
+                                <div class="flex items-center gap-2 self-end sm:self-auto">
+                                    {% if shift.is_requested %}
+                                        <span class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-xs font-medium">
+                                            <svg class="w-3.5 h-3.5 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                                <circle cx="12" cy="12" r="10"></circle>
+                                                <polyline points="12 6 12 12 14 14"></polyline>
+                                            </svg>
+                                            <span>Žádost odeslána</span>
+                                        </span>
+                                        <a href="{% url 'cancel_request' shift.id %}"
+                                           onclick="return confirm('Opravdu chcete zrušit svou žádost o tuto směnu?');"
+                                           class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-600 border border-slate-200 hover:border-rose-200 text-xs font-medium transition shadow-2xs">
+                                            <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                                <line x1="18" y1="6" x2="6" y2="18"></line>
+                                                <line x1="6" y1="6" x2="18" y2="18"></line>
+                                            </svg>
+                                            <span>Zrušit žádost</span>
+                                        </a>
+                                    {% else %}
+                                        <a href="{% url 'request_shift' shift.id %}" 
+                                           onclick="return confirm('Opravdu chcete požádat o tuto směnu?');"
+                                           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition shadow-2xs">
+                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"></path>
+                                            </svg>
+                                            <span>Mám zájem o směnu</span>
+                                        </a>
+                                    {% endif %}
+                                </div>
+
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <div class="p-8 text-center">
+                        <div class="w-10 h-10 rounded-md bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-2">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path>
+                            </svg>
+                        </div>
+                        <p class="text-xs font-semibold text-slate-700">V burze aktuálně nejsou žádné nabídky</p>
+                        <p class="text-[11px] text-slate-500 mt-0.5">Když některý z kolegů nabídne svou směnu k výměně, objeví se zde.</p>
+                    </div>
+                {% endif %}
+
+            </section>
+
+            <!-- 3. SEKCE: KALENDÁŘ PRACOVNÍCH SMĚN -->
+            <section id="section-calendar" class="view-section bg-white rounded-lg border border-slate-200 shadow-2xs">
+                
+                <!-- Section Header -->
+                <div class="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div class="flex items-center gap-3">
+                        <div class="w-8 h-8 rounded-md bg-slate-100 text-slate-700 flex items-center justify-center">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
+                                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                                <line x1="16" y1="2" x2="16" y2="6"></line>
+                                <line x1="8" y1="2" x2="8" y2="6"></line>
+                                <line x1="3" y1="10" x2="21" y2="10"></line>
+                            </svg>
+                        </div>
+                        <div>
+                            <h2 class="text-sm font-semibold text-slate-900 leading-none">Kalendář směn</h2>
+                            <p class="text-xs text-slate-500 mt-1">Interaktivní rozvrh směn v měsíčním a týdenním zobrazení</p>
+                        </div>
+                    </div>
+
+                    <!-- Color Legend -->
+                    <div class="flex items-center gap-3 text-xs font-medium text-slate-600">
+                        <div class="flex items-center gap-1.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-blue-600"></span>
+                            <span>Moje směny</span>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-teal-600"></span>
+                            <span>Burza směn</span>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+                            <span>V nabídce / Zažádáno</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Calendar Wrapper -->
+                <div class="p-4 sm:p-5">
+                    <div id="calendar" class="min-h-[560px]"></div>
+                </div>
+
+            </section>
+
+            <!-- 4. PŘEHLED ODESLANÝCH ŽÁDOSTÍ (Stav mých žádostí) -->
+            {% if my_sent_requests %}
+            <section class="bg-white rounded-lg border border-slate-200 shadow-2xs">
+                <div class="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between">
+                    <div>
+                        <h2 class="text-sm font-semibold text-slate-900 leading-none">Moje odeslané žádosti o výměnu</h2>
+                        <p class="text-xs text-slate-500 mt-1">Historie a aktuální stav vašich požadavků na převzetí směn</p>
+                    </div>
+                    <span class="text-xs text-slate-500 font-medium">{{ my_sent_requests|length }} žádostí</span>
+                </div>
+
+                <div class="divide-y divide-slate-100">
+                    {% for req in my_sent_requests %}
+                        <div class="p-3 sm:px-5 flex items-center justify-between gap-3 text-xs">
+                            <div>
+                                <span class="font-semibold text-slate-900">{{ req.shift.start_time|date:"d.m.Y H:i" }} – {{ req.shift.end_time|date:"H:i" }}</span>
+                                <span class="text-slate-500">od</span>
+                                <span class="font-medium text-slate-700">{{ req.shift.user.username }}</span>
+                                {% if req.shift.note %}
+                                    <span class="text-slate-400">({{ req.shift.note }})</span>
+                                {% endif %}
+                            </div>
+                            <div>
+                                {% if req.status == 'pending' %}
+                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                                        <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                                        Čeká na schválení
+                                    </span>
+                                {% elif req.status == 'approved' %}
+                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                        Schváleno
+                                    </span>
+                                {% else %}
+                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-rose-50 text-rose-800 border border-rose-200">
+                                        Zamítnuto
+                                    </span>
+                                {% endif %}
+                            </div>
+                        </div>
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
+
+        </div>
+    </main>
+
+    <!-- SHIFT DETAIL DIALOG / MODAL (Linear Style) -->
+    <div id="shiftDetailModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs opacity-0 pointer-events-none transition-opacity duration-150">
+        <div class="bg-white rounded-lg border border-slate-200 shadow-xl max-w-md w-full overflow-hidden transform scale-95 transition-transform duration-150" id="shiftDetailModalCard">
+            <!-- Modal Header -->
+            <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <span id="modalTypeBadge" class="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-800 border border-slate-200">Směna</span>
+                    <h3 id="modalTitle" class="text-sm font-semibold text-slate-900">Detail směny</h3>
+                </div>
+                <button type="button" onclick="closeShiftModal()" class="p-1 rounded text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Modal Body -->
+            <div class="p-4 space-y-3 text-xs">
+                <div>
+                    <label class="text-[11px] font-medium text-slate-500 uppercase tracking-wider">Čas směny</label>
+                    <div id="modalTime" class="text-sm font-semibold text-slate-900 mt-0.5">—</div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+                    <div>
+                        <label class="text-[11px] font-medium text-slate-500 uppercase tracking-wider">Pracovník</label>
+                        <div id="modalOwner" class="font-medium text-slate-800 mt-0.5">—</div>
+                    </div>
+                    <div>
+                        <label class="text-[11px] font-medium text-slate-500 uppercase tracking-wider">Stav</label>
+                        <div id="modalStatus" class="font-medium text-slate-800 mt-0.5">—</div>
+                    </div>
+                </div>
+
+                <div class="pt-2 border-t border-slate-100">
+                    <label class="text-[11px] font-medium text-slate-500 uppercase tracking-wider">Poznámka</label>
+                    <div id="modalNote" class="font-normal text-slate-700 bg-slate-50 p-2 rounded border border-slate-200 mt-0.5">Bez poznámky</div>
+                </div>
+            </div>
+
+            <!-- Modal Footer -->
+            <div class="p-3 border-t border-slate-100 bg-slate-50 flex items-center justify-between">
+                <button type="button" onclick="closeShiftModal()" class="px-3 py-1.5 rounded bg-white hover:bg-slate-100 border border-slate-200 text-xs font-medium text-slate-700 transition">
+                    Zavřít
+                </button>
+                <div id="modalActionContainer">
+                    <!-- Dynamic button inserted based on shift type -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Data pro FullCalendar -->
+    {{ calendar_events|json_script:"calendar-data" }}
+
+    <!-- App Logic Script -->
+    <script>
+        let calendarInstance = null;
+        let isDrawerOpen = false;
+
+        // Drawer elements
+        const drawerOverlay = document.getElementById('drawerOverlay');
+        const drawerSidebar = document.getElementById('drawerSidebar');
+        const drawerToggleBtn = document.getElementById('drawerToggleBtn');
+        const drawerCloseBtn = document.getElementById('drawerCloseBtn');
+
+        function openDrawer() {
+            drawerOverlay.classList.remove('opacity-0', 'pointer-events-none');
+            drawerOverlay.classList.add('opacity-100');
+            drawerSidebar.classList.remove('-translate-x-full');
+            drawerToggleBtn.setAttribute('aria-expanded', 'true');
+            document.body.classList.add('overflow-hidden');
+            isDrawerOpen = true;
+        }
+
+        function closeDrawer() {
+            drawerOverlay.classList.remove('opacity-100');
+            drawerOverlay.classList.add('opacity-0', 'pointer-events-none');
+            drawerSidebar.classList.add('-translate-x-full');
+            drawerToggleBtn.setAttribute('aria-expanded', 'false');
+            document.body.classList.remove('overflow-hidden');
+            isDrawerOpen = false;
+        }
+
+        drawerToggleBtn.addEventListener('click', openDrawer);
+        drawerCloseBtn.addEventListener('click', closeDrawer);
+        drawerOverlay.addEventListener('click', closeDrawer);
+
+        // Keyboard navigation (ESC = close, M = open menu)
+        document.addEventListener('keydown', function(event) {
+            if (['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) return;
+
+            if (event.key === 'Escape') {
+                if (isDrawerOpen) closeDrawer();
+                closeShiftModal();
+            } else if ((event.key === 'm' || event.key === 'M') && !isDrawerOpen) {
+                openDrawer();
+            }
+        });
+
+        // View switching logic
+        function switchView(viewName) {
+            const sections = {
+                'shifts': document.getElementById('section-shifts'),
+                'market': document.getElementById('section-market'),
+                'calendar': document.getElementById('section-calendar')
+            };
+
+            const viewTitles = {
+                'shifts': 'Moje nadcházející směny',
+                'market': 'Burza směn (Volné směny)',
+                'calendar': 'Kalendář směn',
+                'all': 'Všechny sekce'
+            };
+
+            // Toggle sections
+            if (viewName === 'all') {
+                Object.values(sections).forEach(sec => sec.classList.remove('hidden'));
+                document.getElementById('viewBanner').classList.add('hidden');
+                document.getElementById('currentViewBadgeText').textContent = 'Všechny sekce';
+            } else {
+                Object.entries(sections).forEach(([key, sec]) => {
+                    if (key === viewName) {
+                        sec.classList.remove('hidden');
+                    } else {
+                        sec.classList.add('hidden');
+                    }
+                });
+
+                const banner = document.getElementById('viewBanner');
+                banner.classList.remove('hidden');
+                document.getElementById('viewBannerTitle').textContent = viewTitles[viewName];
+                document.getElementById('currentViewBadgeText').textContent = viewTitles[viewName];
+            }
+
+            // Update Drawer active styling
+            document.querySelectorAll('.drawer-nav-item').forEach(item => {
+                if (item.getAttribute('data-drawer-view') === viewName) {
+                    item.classList.add('active');
+                } else {
+                    item.classList.remove('active');
+                }
+            });
+
+            // Update Desktop quick pills
+            document.querySelectorAll('.quick-pill').forEach(pill => {
+                if (pill.getAttribute('data-pill-view') === viewName) {
+                    pill.classList.add('text-slate-900', 'bg-white', 'shadow-2xs', 'font-semibold');
+                    pill.classList.remove('text-slate-600');
+                } else {
+                    pill.classList.remove('text-slate-900', 'bg-white', 'shadow-2xs', 'font-semibold');
+                    pill.classList.add('text-slate-600');
+                }
+            });
+
+            // Store preference in localStorage
+            try {
+                localStorage.setItem('shift_swap_view', viewName);
+            } catch (e) {}
+
+            const hashMapping = {
+                'shifts': '#moje-smeny',
+                'market': '#burza',
+                'calendar': '#kalendar',
+                'all': '#vse'
+            };
+            if (history.replaceState) {
+                history.replaceState(null, '', hashMapping[viewName] || '#vse');
+            }
+
+            // Recalculate calendar layout
+            if ((viewName === 'calendar' || viewName === 'all') && calendarInstance) {
+                requestAnimationFrame(() => {
+                    calendarInstance.updateSize();
+                });
+            }
+        }
+
+        // Shift Detail Modal
+        const shiftModal = document.getElementById('shiftDetailModal');
+        const shiftModalCard = document.getElementById('shiftDetailModalCard');
+
+        function openShiftModal(eventObj) {
+            const props = eventObj.extendedProps || {};
+            const startDate = eventObj.start ? new Date(eventObj.start).toLocaleString('cs-CZ', { dateStyle: 'full', timeStyle: 'short' }) : '—';
+            const endDate = eventObj.end ? new Date(eventObj.end).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' }) : '';
+            
+            document.getElementById('modalTitle').textContent = eventObj.title || 'Detail směny';
+            document.getElementById('modalTime').textContent = `${startDate} – ${endDate}`;
+            document.getElementById('modalOwner').textContent = props.owner || '—';
+            document.getElementById('modalStatus').textContent = props.statusLabel || 'Přiřazeno';
+            document.getElementById('modalNote').textContent = props.note || 'Bez poznámky';
+
+            const badge = document.getElementById('modalTypeBadge');
+            const actionContainer = document.getElementById('modalActionContainer');
+            actionContainer.innerHTML = '';
+
+            if (props.type === 'my_shift') {
+                badge.textContent = 'Moje směna';
+                badge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200';
+                
+                if (props.canOffer) {
+                    actionContainer.innerHTML = `
+                        <a href="/offer/${props.shiftId}/" onclick="return confirm('Opravdu chcete nabídnout tuto směnu k výměně?');"
+                           class="px-3 py-1.5 rounded bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition shadow-2xs">
+                            Nabídnout k výměně
+                        </a>
+                    `;
+                } else if (props.canCancelOffer) {
+                    actionContainer.innerHTML = `
+                        <a href="/cancel-offer/${props.shiftId}/"
+                           class="px-3 py-1.5 rounded bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-600 border border-slate-200 text-xs font-medium transition shadow-2xs">
+                            Vzít zpět
+                        </a>
+                    `;
+                }
+            } else {
+                badge.textContent = 'Burza směn';
+                badge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200';
+
+                if (props.isRequested) {
+                    actionContainer.innerHTML = `
+                        <a href="/cancel-request/${props.shiftId}/" onclick="return confirm('Opravdu chcete zrušit svou žádost o tuto směnu?');"
+                           class="px-3 py-1.5 rounded bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 text-xs font-medium transition shadow-2xs">
+                            Zrušit žádost
+                        </a>
+                    `;
+                } else {
+                    actionContainer.innerHTML = `
+                        <a href="/request/${props.shiftId}/" onclick="return confirm('Opravdu chcete požádat o tuto směnu?');"
+                           class="px-3 py-1.5 rounded bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium transition shadow-2xs">
+                            Mám zájem o směnu
+                        </a>
+                    `;
+                }
+            }
+
+            shiftModal.classList.remove('opacity-0', 'pointer-events-none');
+            shiftModal.classList.add('opacity-100');
+            shiftModalCard.classList.remove('scale-95');
+            shiftModalCard.classList.add('scale-100');
+        }
+
+        function closeShiftModal() {
+            shiftModal.classList.remove('opacity-100');
+            shiftModal.classList.add('opacity-0', 'pointer-events-none');
+            shiftModalCard.classList.remove('scale-100');
+            shiftModalCard.classList.add('scale-95');
+        }
+
+        shiftModal.addEventListener('click', function(e) {
+            if (e.target === shiftModal) closeShiftModal();
+        });
+
+        // Initialize Calendar and View on DOM load
+        document.addEventListener('DOMContentLoaded', function() {
+            var calendarEl = document.getElementById('calendar');
+            if (calendarEl) {
+                var rawDataElement = document.getElementById('calendar-data');
+                var calendarEvents = rawDataElement ? JSON.parse(rawDataElement.textContent) : [];
+
+                calendarInstance = new FullCalendar.Calendar(calendarEl, {
+                    initialView: 'dayGridMonth',
+                    locale: 'cs',
+                    firstDay: 1,
+                    height: 'auto',
+                    headerToolbar: {
+                        left: 'prev,next today',
+                        center: 'title',
+                        right: 'dayGridMonth,timeGridWeek'
+                    },
+                    buttonText: {
+                        today: 'Dnes',
+                        month: 'Měsíc',
+                        week: 'Týden'
+                    },
+                    events: calendarEvents,
+                    eventTimeFormat: {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: false
+                    },
+                    eventClick: function(info) {
+                        openShiftModal(info.event);
+                    }
+                });
+                calendarInstance.render();
+            }
+
+            // Detect view from hash or storage
+            const hash = window.location.hash;
+            let initialView = 'all';
+
+            if (hash === '#moje-smeny') initialView = 'shifts';
+            else if (hash === '#burza' || hash === '#vymena') initialView = 'market';
+            else if (hash === '#kalendar') initialView = 'calendar';
+            else if (hash === '#vse') initialView = 'all';
+            else {
+                const savedView = localStorage.getItem('shift_swap_view');
+                if (savedView && ['shifts', 'market', 'calendar', 'all'].includes(savedView)) {
+                    initialView = savedView;
+                }
+            }
+
+            switchView(initialView);
+        });
+    </script>
+
+</body>
+</html>
