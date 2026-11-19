@@ -8,12 +8,10 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <!-- Tailwind CSS CDN -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <!-- FullCalendar -->
-    <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.10/index.global.min.js"></script>
+    
+    <!-- 1. Tailwind configuration defined BEFORE the script so class-based dark mode is 100% active immediately -->
     <script>
-        tailwind.config = {
+        window.tailwind = {
             darkMode: 'class',
             theme: {
                 extend: {
@@ -31,25 +29,37 @@
                     }
                 }
             }
-        }
+        };
     </script>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FullCalendar -->
+    <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.10/index.global.min.js"></script>
+
+    <!-- Immediate theme initialization script (prevents flash of wrong theme) -->
     <script>
-        // Init theme immediately before DOM paint to prevent FOUC (flash of light content)
         (function() {
             var savedTheme = localStorage.getItem('shift_swap_theme');
-            if (savedTheme === 'dark' || (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+            if (savedTheme === 'dark' || (!savedTheme && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
                 document.documentElement.classList.add('dark');
             } else {
                 document.documentElement.classList.remove('dark');
             }
         })();
     </script>
+
     <style>
         body {
             font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             -webkit-font-smoothing: antialiased;
             -moz-osx-font-smoothing: grayscale;
         }
+
+        /* Direct styling for theme toggle icons (bulletproof against CSS specificity) */
+        html:not(.dark) #themeIconSun { display: none !important; }
+        html:not(.dark) #themeIconMoon { display: block !important; }
+        .dark #themeIconSun { display: block !important; }
+        .dark #themeIconMoon { display: none !important; }
 
         /* FullCalendar - Light Mode */
         .fc {
@@ -122,7 +132,7 @@
             padding: 4px 6px;
             font-size: 0.8125rem;
         }
-        .fc .fc-day-today {
+        html:not(.dark) .fc .fc-day-today {
             background-color: #f8fafc !important;
         }
         .fc .fc-daygrid-day-top {
@@ -140,10 +150,16 @@
             --fc-button-active-bg-color: #4f46e5;
             --fc-button-active-border-color: #6366f1;
             --fc-button-active-text-color: #ffffff;
-            --fc-today-bg-color: rgba(30, 41, 59, 0.5) !important;
+            --fc-today-bg-color: rgba(51, 65, 85, 0.4) !important;
+            --fc-page-bg-color: #0f172a;
+            --fc-neutral-bg-color: rgba(51, 65, 85, 0.25);
+            --fc-list-event-hover-bg-color: #1e293b;
         }
         .dark .fc .fc-toolbar-title {
             color: #f8fafc !important;
+        }
+        .dark .fc .fc-col-header-cell {
+            background-color: #1e293b !important;
         }
         .dark .fc .fc-col-header-cell-cushion {
             color: #94a3b8 !important;
@@ -155,8 +171,27 @@
         .dark .fc-theme-standard th {
             border-color: #334155 !important;
         }
+        .dark .fc .fc-scrollgrid {
+            border-color: #334155 !important;
+        }
+        .dark .fc .fc-day-today {
+            background-color: rgba(51, 65, 85, 0.35) !important;
+        }
+        .dark .fc .fc-day-other {
+            background-color: rgba(15, 23, 42, 0.4) !important;
+        }
         .dark .fc .fc-day-other .fc-daygrid-day-number {
-            color: #64748b !important;
+            color: #475569 !important;
+        }
+        .dark .fc .fc-button-primary:not(:disabled):hover {
+            background-color: #334155 !important;
+            border-color: #64748b !important;
+            color: #ffffff !important;
+        }
+        .dark .fc .fc-button-primary:not(:disabled).fc-button-active {
+            background-color: #4f46e5 !important;
+            border-color: #6366f1 !important;
+            color: #ffffff !important;
         }
 
         /* Drawer list active state */
@@ -243,7 +278,7 @@
                 <!-- PŮVODNÍ LOGO & NÁZEV APLIKACE -->
                 <a href="{% url 'dashboard' %}" class="flex items-center gap-2.5 group">
                     <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-violet-600 flex items-center justify-center text-white shadow-md shadow-indigo-500/25 shrink-0 group-hover:scale-105 transition-transform">
-                        <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path>
                         </svg>
                     </div>
@@ -290,7 +325,7 @@
                 <button id="themeToggleBtn" type="button" onclick="toggleTheme()" aria-label="Přepnout tmavý / světlý režim" title="Přepnout tmavý / světlý režim"
                         class="p-2 rounded-md text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition">
                     <!-- Sun icon (shown in dark mode) -->
-                    <svg id="themeIconSun" class="w-4 h-4 hidden dark:block text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                    <svg id="themeIconSun" class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                         <circle cx="12" cy="12" r="5"></circle>
                         <line x1="12" y1="1" x2="12" y2="3"></line>
                         <line x1="12" y1="21" x2="12" y2="23"></line>
@@ -302,7 +337,7 @@
                         <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
                     </svg>
                     <!-- Moon icon (shown in light mode) -->
-                    <svg id="themeIconMoon" class="w-4 h-4 block dark:hidden text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                    <svg id="themeIconMoon" class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                         <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
                     </svg>
                 </button>
@@ -345,7 +380,7 @@
         <div class="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
             <div class="flex items-center gap-2.5">
                 <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-violet-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/25 shrink-0">
-                    <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path>
                     </svg>
                 </div>
@@ -468,8 +503,9 @@
                         </svg>
                         <span>Tmavý režim</span>
                     </div>
-                    <div id="drawerThemeSwitchPill" class="w-8 h-4.5 rounded-full bg-slate-300 dark:bg-indigo-600 p-0.5 transition-colors flex items-center">
-                        <div class="w-3.5 h-3.5 rounded-full bg-white transform translate-x-0 dark:translate-x-3.5 transition-transform shadow-xs"></div>
+                    <!-- Switch Pill -->
+                    <div id="drawerThemeSwitchPill" class="w-9 h-5 rounded-full bg-slate-300 dark:bg-indigo-600 p-0.5 transition-colors flex items-center">
+                        <div class="w-4 h-4 rounded-full bg-white transform translate-x-0 dark:translate-x-4 transition-transform shadow-xs"></div>
                     </div>
                 </button>
             </div>
@@ -831,7 +867,7 @@
 
                 <div class="divide-y divide-slate-100 dark:divide-slate-800">
                     {% for req in my_sent_requests %}
-                        <div class="p-3 sm:px-5 flex items-center justify-between gap-3 text-xs">
+                        <div class="p-3 sm:px-5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition">
                             <div>
                                 <span class="font-semibold text-slate-900 dark:text-white">{{ req.shift.start_time|date:"d.m.Y H:i" }} – {{ req.shift.end_time|date:"H:i" }}</span>
                                 <span class="text-slate-500 dark:text-slate-400">od</span>
@@ -974,7 +1010,7 @@
         drawerCloseBtn.addEventListener('click', closeDrawer);
         drawerOverlay.addEventListener('click', closeDrawer);
 
-        // Keyboard navigation (ESC = close, M = open menu, D = toggle dark mode)
+        // Keyboard navigation (ESC = close, M = open menu)
         document.addEventListener('keydown', function(event) {
             if (['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) return;
 
@@ -983,8 +1019,6 @@
                 closeShiftModal();
             } else if ((event.key === 'm' || event.key === 'M') && !isDrawerOpen) {
                 openDrawer();
-            } else if (event.key === 'd' || event.key === 'D') {
-                toggleTheme();
             }
         });
 
