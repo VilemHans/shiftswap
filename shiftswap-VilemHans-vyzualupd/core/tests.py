@@ -2,7 +2,7 @@ from django.test import TestCase, Client
 from django.contrib.auth.models import User
 from django.utils import timezone
 from datetime import timedelta
-from core.models import Company, Profile, Shift, ShiftRequest
+from core.models import Company, Profile, Shift, ShiftRequest, ShiftSwapLog
 
 
 class DashboardNavigationTests(TestCase):
@@ -203,3 +203,28 @@ class DashboardNavigationTests(TestCase):
             'note': 'Kolizní směna',
         })
         self.assertFalse(Shift.objects.filter(note='Kolizní směna').exists())
+
+    def test_swap_log_records_who_and_when(self):
+        Profile.objects.create(user=self.user1, company=self.company, role='employee')
+        Profile.objects.create(user=self.user2, company=self.company, role='employee')
+        manager = User.objects.create_user(username="sef", password="password123")
+        Profile.objects.create(user=manager, company=self.company, role='manager')
+
+        self.client.force_login(self.user1)
+        self.client.get(f'/offer/{self.shift1.id}/')
+        self.assertTrue(ShiftSwapLog.objects.filter(action='offered', from_user=self.user1).exists())
+
+        self.client.force_login(self.user2)
+        self.client.get(f'/request/{self.shift1.id}/')
+        req = ShiftRequest.objects.get(shift=self.shift1, accepted_by=self.user2, status='pending')
+
+        self.client.force_login(self.user1)
+        self.client.get(f'/approve/{req.id}/')
+        log = ShiftSwapLog.objects.filter(action='approved', from_user=self.user1, to_user=self.user2).first()
+        self.assertIsNotNone(log)
+        self.assertEqual(log.performed_by, self.user1)
+
+        self.client.force_login(manager)
+        response = self.client.get('/')
+        self.assertContains(response, 'Výměna schválena')
+        self.assertContains(response, 'jan → petr')

@@ -53,3 +53,32 @@ class ShiftRequest(models.Model):
 
     def __str__(self):
         return f"Žádost o výměnu: {self.shift} -> pro {self.accepted_by.username}"
+
+
+# Auditní log výměn a změn směn pro admina / manažera
+class ShiftSwapLog(models.Model):
+    ACTION_CHOICES = (
+        ('approved', 'Výměna schválena'),
+        ('rejected', 'Žádost zamítnuta'),
+        ('offered', 'Nabídnuto na burzu'),
+        ('cancelled_offer', 'Nabídka stažena'),
+        ('created', 'Směna vytvořena manažerem'),
+    )
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='swap_logs')
+    shift = models.ForeignKey(Shift, on_delete=models.SET_NULL, null=True, blank=True, related_name='logs')
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES, default='approved')
+    from_user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='logs_from')
+    to_user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='logs_to')
+    performed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='logs_performed')
+    shift_summary = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = "Záznam výměny směny"
+        verbose_name_plural = "Log výměn směn"
+
+    def __str__(self):
+        from_name = self.from_user.username if self.from_user else "—"
+        to_name = self.to_user.username if self.to_user else "—"
+        return f"[{self.created_at.strftime('%d.%m.%Y %H:%M')}] {self.get_action_display()}: {from_name} -> {to_name}"

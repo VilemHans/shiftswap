@@ -6,7 +6,7 @@ from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.utils import timezone
-from .models import Shift, ShiftRequest, Profile, Company
+from .models import Shift, ShiftRequest, Profile, Company, ShiftSwapLog
 
 
 def _get_user_profile(user):
@@ -38,6 +38,20 @@ def _format_shift_times(shift):
     end_iso = end_local.strftime('%Y-%m-%dT%H:%M:%S') if end_local else None
     date_str = f"{start_local.strftime('%d.%m.%Y %H:%M')}" + (f" – {end_local.strftime('%H:%M')}" if end_local else "")
     return start_iso, end_iso, date_str
+
+
+def _log_shift_action(shift, action, performed_by, from_user=None, to_user=None):
+    _, _, date_str = _format_shift_times(shift)
+    note_part = f" ({shift.note})" if shift.note else ""
+    ShiftSwapLog.objects.create(
+        company=shift.company,
+        shift=shift,
+        action=action,
+        from_user=from_user,
+        to_user=to_user,
+        performed_by=performed_by,
+        shift_summary=f"{date_str}{note_part}",
+    )
 
 
 @login_required(login_url='login')
@@ -76,9 +90,10 @@ def dashboard(request):
         accepted_by=request.user
     ).select_related('shift', 'shift__user').order_by('-created_at')[:10]
 
-    # Manažerská data (zaměstnanci provozovny + čekající výměny v provozovně)
+    # Manažerská data (zaměstnanci provozovny + čekající výměny v provozovně + log výměn)
     company_employees = []
     company_pending_requests = []
+    swap_logs = []
     if is_manager:
         if user_profile.company:
             company_employees = User.objects.filter(profile__company=user_profile.company).order_by('username')
@@ -86,11 +101,15 @@ def dashboard(request):
                 status='pending',
                 shift__company=user_profile.company
             ).exclude(offered_by=request.user).select_related('shift', 'offered_by', 'accepted_by').order_by('-created_at')
+            swap_logs = ShiftSwapLog.objects.filter(
+                company=user_profile.company
+            ).select_related('from_user', 'to_user', 'performed_by')[:20]
         else:
             company_employees = User.objects.all().order_by('username')
             company_pending_requests = ShiftRequest.objects.filter(
                 status='pending'
             ).exclude(offered_by=request.user).select_related('shift', 'offered_by', 'accepted_by').order_by('-created_at')
+            swap_logs = ShiftSwapLog.objects.select_related('from_user', 'to_user', 'performed_by')[:20]
 
     # Příprava událostí pro FullCalendar v lokálním časovém pásmu
     events = []
@@ -160,6 +179,7 @@ def dashboard(request):
         'is_manager': is_manager,
         'company_employees': company_employees,
         'company_pending_requests': company_pending_requests,
+        'swap_logs': swap_logs,
         'calendar_events': events,
     })
 
@@ -169,6 +189,7 @@ def offer_shift(request, shift_id):
     shift = get_object_or_404(Shift, id=shift_id, user=request.user)
     shift.status = 'offered'
     shift.save()
+    _log_shift_action(shift, 'offered', performed_by=request.user, from_user=request.user)
     messages.success(request, "Směna byla nabídnuta na burzu k výměně.")
     return redirect('dashboard')
 
@@ -179,6 +200,7 @@ def cancel_offer(request, shift_id):
     shift.status = 'assigned'
     shift.save()
     ShiftRequest.objects.filter(shift=shift, status='pending').delete()
+    _log_shift_action(shift, 'cancelled_offer', performed_by=request.user, from_user=request.user)
     messages.info(request, "Nabídka směny byla stažena z burzy.")
     return redirect('dashboard')
 
@@ -242,6 +264,14 @@ def approve_request(request, request_id):
     shift_request.status = 'approved'
     shift_request.save()
 
+    _log_shift_action(
+        shift,
+        'approved',
+        performed_by=request.user,
+        from_user=shift_request.offered_by,
+        to_user=shift_request.accepted_by,
+    )
+
     ShiftRequest.objects.filter(shift=shift, status='pending').exclude(id=shift_request.id).update(status='rejected')
     messages.success(request, f"Směna byla předána uživateli {shift_request.accepted_by.username}.")
     return redirect('dashboard')
@@ -256,6 +286,13 @@ def reject_request(request, request_id):
 
     shift_request.status = 'rejected'
     shift_request.save()
+    _log_shift_action(
+        shift_request.shift,
+        'rejected',
+        performed_by=request.user,
+        from_user=shift_request.offered_by,
+        to_user=shift_request.accepted_by,
+    )
     messages.info(request, f"Žádost uživatele {shift_request.accepted_by.username} byla zamítnuta.")
     return redirect('dashboard')
 
@@ -309,7 +346,7 @@ def create_shift(request):
         messages.error(request, "Není definována žádná provozovna pro přiřazení směny.")
         return redirect('dashboard')
 
-    Shift.objects.create(
+    created_shift = Shift.objects.create(
         user=target_user,
         company=company,
         start_time=start_dt,
@@ -317,6 +354,7 @@ def create_shift(request):
         note=note,
         status='assigned',
     )
+    _log_shift_action(created_shift, 'created', performed_by=request.user, to_user=target_user)
     messages.success(request, f"Nová směna byla přiřazena zaměstnanci {target_user.username}.")
     return redirect('dashboard')
 
