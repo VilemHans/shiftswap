@@ -2,6 +2,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import login, logout
 from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.decorators import login_required
+from django.utils import timezone
 from .models import Shift, ShiftRequest, Profile, Company
 
 
@@ -30,18 +31,24 @@ def dashboard(request):
     # Uživatelský profil a firma
     user_profile = getattr(request.user, 'profile', None)
 
-    # Příprava událostí pro FullCalendar
+    # Příprava událostí pro FullCalendar v lokálním časovém pásmu
     events = []
 
     # 1. Moje směny
     for shift in user_shifts:
         is_offered = shift.status == 'offered'
         status_label = "Nabídnuto k výměně" if is_offered else "Přiřazená směna"
+        start_local = timezone.localtime(shift.start_time)
+        end_local = timezone.localtime(shift.end_time) if shift.end_time else None
+        start_iso = start_local.strftime('%Y-%m-%dT%H:%M:%S')
+        end_iso = end_local.strftime('%Y-%m-%dT%H:%M:%S') if end_local else None
+        date_str = f"{start_local.strftime('%d.%m.%Y %H:%M')}" + (f" – {end_local.strftime('%H:%M')}" if end_local else "")
+
         events.append({
             'id': shift.id,
             'title': f"{shift.note if shift.note else 'Moje směna'}",
-            'start': shift.start_time.isoformat(),
-            'end': shift.end_time.isoformat() if shift.end_time else None,
+            'start': start_iso,
+            'end': end_iso,
             'color': '#f59e0b' if is_offered else '#2563eb',
             'textColor': '#ffffff',
             'extendedProps': {
@@ -54,6 +61,7 @@ def dashboard(request):
                 'note': shift.note or 'Bez poznámky',
                 'canOffer': shift.status == 'assigned',
                 'canCancelOffer': shift.status == 'offered',
+                'dateStr': date_str,
             }
         })
 
@@ -62,11 +70,17 @@ def dashboard(request):
         is_req = shift.id in user_requested_shift_ids
         title_prefix = "Zažádáno" if is_req else "Volná"
         owner_name = shift.user.username if shift.user else "Kolega"
+        start_local = timezone.localtime(shift.start_time)
+        end_local = timezone.localtime(shift.end_time) if shift.end_time else None
+        start_iso = start_local.strftime('%Y-%m-%dT%H:%M:%S')
+        end_iso = end_local.strftime('%Y-%m-%dT%H:%M:%S') if end_local else None
+        date_str = f"{start_local.strftime('%d.%m.%Y %H:%M')}" + (f" – {end_local.strftime('%H:%M')}" if end_local else "")
+
         events.append({
             'id': shift.id,
             'title': f"{title_prefix}: {owner_name}",
-            'start': shift.start_time.isoformat(),
-            'end': shift.end_time.isoformat() if shift.end_time else None,
+            'start': start_iso,
+            'end': end_iso,
             'color': '#0d9488' if not is_req else '#d97706',
             'textColor': '#ffffff',
             'extendedProps': {
@@ -78,6 +92,7 @@ def dashboard(request):
                 'isOwner': False,
                 'note': shift.note or 'Bez poznámky',
                 'isRequested': is_req,
+                'dateStr': date_str,
             }
         })
 

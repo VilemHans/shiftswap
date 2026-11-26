@@ -9,9 +9,34 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     
-    <!-- 1. Tailwind configuration defined BEFORE the script so class-based dark mode is 100% active immediately -->
+    <!-- 1. Tailwind configuration defined BEFORE and AFTER CDN script for strict class-based dark mode -->
     <script>
         window.tailwind = {
+            config: {
+                darkMode: 'class',
+                theme: {
+                    extend: {
+                        fontFamily: {
+                            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                        },
+                        colors: {
+                            brand: {
+                                50: '#f8fafc',
+                                100: '#f1f5f9',
+                                500: '#475569',
+                                800: '#1e293b',
+                                900: '#0f172a',
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    </script>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
             darkMode: 'class',
             theme: {
                 extend: {
@@ -31,8 +56,6 @@
             }
         };
     </script>
-    <!-- Tailwind CSS CDN -->
-    <script src="https://cdn.tailwindcss.com"></script>
     <!-- FullCalendar -->
     <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.10/index.global.min.js"></script>
 
@@ -1110,7 +1133,7 @@
             const endDate = eventObj.end ? new Date(eventObj.end).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' }) : '';
             
             document.getElementById('modalTitle').textContent = eventObj.title || 'Detail směny';
-            document.getElementById('modalTime').textContent = `${startDate} – ${endDate}`;
+            document.getElementById('modalTime').textContent = props.dateStr || `${startDate} – ${endDate}`;
             document.getElementById('modalOwner').textContent = props.owner || '—';
             document.getElementById('modalStatus').textContent = props.statusLabel || 'Přiřazeno';
             document.getElementById('modalNote').textContent = props.note || 'Bez poznámky';
@@ -1186,6 +1209,7 @@
                 calendarInstance = new FullCalendar.Calendar(calendarEl, {
                     initialView: 'dayGridMonth',
                     locale: 'cs',
+                    timeZone: 'local',
                     firstDay: 1,
                     height: 'auto',
                     headerToolbar: {

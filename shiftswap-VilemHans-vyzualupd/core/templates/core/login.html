@@ -9,9 +9,25 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     
-    <!-- 1. Tailwind configuration defined BEFORE CDN script -->
+    <!-- 1. Tailwind configuration defined BEFORE and AFTER CDN script for strict class-based dark mode -->
     <script>
         window.tailwind = {
+            config: {
+                darkMode: 'class',
+                theme: {
+                    extend: {
+                        fontFamily: {
+                            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                        }
+                    }
+                }
+            }
+        };
+    </script>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
             darkMode: 'class',
             theme: {
                 extend: {
@@ -22,8 +38,6 @@
             }
         };
     </script>
-    <!-- Tailwind CSS -->
-    <script src="https://cdn.tailwindcss.com"></script>
 
     <!-- Immediate theme initialization script (prevents flash of wrong theme) -->
     <script>
