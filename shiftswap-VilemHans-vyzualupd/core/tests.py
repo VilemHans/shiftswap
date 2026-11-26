@@ -2,7 +2,7 @@ from django.test import TestCase, Client
 from django.contrib.auth.models import User
 from django.utils import timezone
 from datetime import timedelta
-from core.models import Company, Shift, ShiftRequest
+from core.models import Company, Profile, Shift, ShiftRequest
 
 
 class DashboardNavigationTests(TestCase):
@@ -103,3 +103,103 @@ class DashboardNavigationTests(TestCase):
         response = self.client.get('/')
         self.assertContains(response, 'Mám zájem o směnu')
         self.assertNotContains(response, 'Zažádáno o směnu')
+
+    def test_reject_request(self):
+        self.shift1.status = 'offered'
+        self.shift1.save()
+        req = ShiftRequest.objects.create(
+            shift=self.shift1,
+            offered_by=self.user1,
+            accepted_by=self.user2,
+            status='pending'
+        )
+        self.client.force_login(self.user1)
+        response = self.client.get(f'/reject/{req.id}/')
+        self.assertEqual(response.status_code, 302)
+
+        req.refresh_from_db()
+        self.shift1.refresh_from_db()
+        self.assertEqual(req.status, 'rejected')
+        self.assertEqual(self.shift1.user, self.user1)
+
+    def test_company_isolation_in_market(self):
+        Profile.objects.create(user=self.user1, company=self.company, role='employee')
+        other_company = Company.objects.create(name="Other Company")
+        user3 = User.objects.create_user(username="karel", password="password123")
+        Profile.objects.create(user=user3, company=other_company, role='employee')
+
+        now = timezone.now()
+        other_shift = Shift.objects.create(
+            user=user3,
+            company=other_company,
+            start_time=now + timedelta(days=5),
+            end_time=now + timedelta(days=5, hours=8),
+            note="Směna v jiné firmě",
+            status="offered"
+        )
+
+        self.client.force_login(self.user1)
+        response = self.client.get('/')
+        self.assertNotContains(response, "Směna v jiné firmě")
+
+        # Direct request across companies must be blocked
+        self.client.get(f'/request/{other_shift.id}/')
+        self.assertFalse(ShiftRequest.objects.filter(shift=other_shift, accepted_by=self.user1).exists())
+
+    def test_shift_overlap_prevention(self):
+        overlapping_shift = Shift.objects.create(
+            user=self.user2,
+            company=self.company,
+            start_time=self.shift1.start_time + timedelta(hours=2),
+            end_time=self.shift1.end_time + timedelta(hours=2),
+            note="Překrývající se směna",
+            status="offered"
+        )
+
+        self.client.force_login(self.user1)
+        response = self.client.get('/')
+        self.assertContains(response, "Časová kolize")
+
+        self.client.get(f'/request/{overlapping_shift.id}/')
+        self.assertFalse(ShiftRequest.objects.filter(shift=overlapping_shift, accepted_by=self.user1).exists())
+
+    def test_manager_create_shift(self):
+        Profile.objects.create(user=self.user1, company=self.company, role='employee')
+        manager = User.objects.create_user(username="sef", password="password123")
+        Profile.objects.create(user=manager, company=self.company, role='manager')
+
+        now = timezone.localtime(timezone.now())
+        start_dt = (now + timedelta(days=10)).replace(hour=8, minute=0, second=0, microsecond=0)
+        end_dt = start_dt + timedelta(hours=8)
+
+        # Employee cannot create shift
+        self.client.force_login(self.user1)
+        self.client.post('/create-shift/', {
+            'employee_id': self.user1.id,
+            'start_time': start_dt.strftime('%Y-%m-%dT%H:%M'),
+            'end_time': end_dt.strftime('%Y-%m-%dT%H:%M'),
+            'note': 'Neoprávněná směna',
+        })
+        self.assertFalse(Shift.objects.filter(note='Neoprávněná směna').exists())
+
+        # Manager can create shift
+        self.client.force_login(manager)
+        response = self.client.get('/')
+        self.assertContains(response, 'section-manager')
+
+        self.client.post('/create-shift/', {
+            'employee_id': self.user1.id,
+            'start_time': start_dt.strftime('%Y-%m-%dT%H:%M'),
+            'end_time': end_dt.strftime('%Y-%m-%dT%H:%M'),
+            'note': 'Směna od manažera',
+        })
+        self.assertTrue(Shift.objects.filter(user=self.user1, note='Směna od manažera').exists())
+
+        # Manager cannot double-book overlapping shift
+        self.client.post('/create-shift/', {
+            'employee_id': self.user1.id,
+            'start_time': (start_dt + timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M'),
+            'end_time': (end_dt + timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M'),
+            'note': 'Kolizní směna',
+        })
+        self.assertFalse(Shift.objects.filter(note='Kolizní směna').exists())

@@ -8,6 +8,8 @@ urlpatterns = [
     path('request/<int:shift_id>/', views.request_shift, name='request_shift'),
     path('cancel-request/<int:shift_id>/', views.cancel_request, name='cancel_request'),
     path('approve/<int:request_id>/', views.approve_request, name='approve_request'),
+    path('reject/<int:request_id>/', views.reject_request, name='reject_request'),
+    path('create-shift/', views.create_shift, name='create_shift'),
     path('login/', views.login_view, name='login'),
     path('logout/', views.logout_view, name='logout'),
 ]
