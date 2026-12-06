@@ -1,0 +1,106 @@
+<header class="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 transition-colors">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
+
+        <!-- Left: Drawer Toggle & Original App Branding -->
+        <div class="flex items-center gap-3 sm:gap-4">
+            <button id="drawerToggleBtn" type="button" aria-label="Otevřít navigaci" aria-expanded="false"
+                    class="p-2 rounded-md text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition focus:outline-none focus:ring-2 focus:ring-slate-900/10 dark:focus:ring-white/10">
+                <span class="sr-only">Menu</span>
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                    <line x1="3" y1="6" x2="21" y2="6"></line>
+                    <line x1="3" y1="12" x2="21" y2="12"></line>
+                    <line x1="3" y1="18" x2="21" y2="18"></line>
+                </svg>
+            </button>
+
+            <div class="h-4 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block"></div>
+
+            <a href="{% url 'dashboard' %}" class="flex items-center gap-2.5 group">
+                <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-violet-600 flex items-center justify-center text-white shadow-md shadow-indigo-500/25 shrink-0 group-hover:scale-105 transition-transform">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path>
+                    </svg>
+                </div>
+                <div>
+                    <div class="font-extrabold text-base sm:text-lg text-slate-900 dark:text-white tracking-tight leading-tight">
+                        Smart Shift-Swap
+                    </div>
+                </div>
+            </a>
+
+            <div id="currentViewBadge" class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300">
+                <span class="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
+                <span id="currentViewBadgeText">Všechny sekce</span>
+            </div>
+        </div>
+
+        <!-- Center: Quick View Filter Pills -->
+        <div class="hidden lg:flex items-center bg-slate-100 dark:bg-slate-800/80 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-400">
+            <button type="button" onclick="switchView('all')" class="quick-pill px-3 py-1 rounded-md transition text-slate-900 dark:text-white bg-white dark:bg-slate-700 shadow-2xs font-semibold" data-pill-view="all">
+                Vše
+            </button>
+            <button type="button" onclick="switchView('shifts')" class="quick-pill px-3 py-1 rounded-md transition hover:text-slate-900 dark:hover:text-white" data-pill-view="shifts">
+                Moje směny
+                {% if shifts_total %}
+                    <span class="ml-1 text-[10px] text-slate-500 dark:text-slate-400 font-normal">({{ shifts_total }})</span>
+                {% endif %}
+            </button>
+            <button type="button" onclick="switchView('market')" class="quick-pill px-3 py-1 rounded-md transition hover:text-slate-900 dark:hover:text-white" data-pill-view="market">
+                Burza
+                {% if market_total %}
+                    <span class="ml-1 text-[10px] text-amber-700 dark:text-amber-400 font-semibold">({{ market_total }})</span>
+                {% endif %}
+            </button>
+            <button type="button" onclick="switchView('calendar')" class="quick-pill px-3 py-1 rounded-md transition hover:text-slate-900 dark:hover:text-white" data-pill-view="calendar">
+                Kalendář
+            </button>
+        </div>
+
+        <!-- Right: Dark Mode Toggle, User workspace badge & Logout -->
+        <div class="flex items-center gap-2 sm:gap-3">
+            <button id="themeToggleBtn" type="button" onclick="toggleTheme()" aria-label="Přepnout tmavý / světlý režim" title="Přepnout tmavý / světlý režim"
+                    class="p-2 rounded-md text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition">
+                <svg id="themeIconSun" class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                    <circle cx="12" cy="12" r="5"></circle>
+                    <line x1="12" y1="1" x2="12" y2="3"></line>
+                    <line x1="12" y1="21" x2="12" y2="23"></line>
+                    <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                    <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                    <line x1="1" y1="12" x2="3" y2="12"></line>
+                    <line x1="21" y1="12" x2="23" y2="12"></line>
+                    <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                    <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                </svg>
+                <svg id="themeIconMoon" class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                    <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                </svg>
+            </button>
+
+            <div class="flex items-center gap-2 py-1 px-2.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                <div class="w-5 h-5 rounded bg-indigo-600 dark:bg-indigo-500 text-white flex items-center justify-center text-[10px] font-bold uppercase shadow-2xs">
+                    {{ request.user.username|slice:":2" }}
+                </div>
+                <div class="flex items-center gap-1.5 text-xs">
+                    <span class="font-semibold text-slate-900 dark:text-white">{{ request.user.username }}</span>
+                    {% if user_profile and user_profile.company %}
+                        <span class="text-slate-400 dark:text-slate-600">·</span>
+                        <span class="text-slate-500 dark:text-slate-400 hidden sm:inline">{{ user_profile.company.name }}</span>
+                    {% endif %}
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 ml-0.5" title="Přihlášen"></span>
+                </div>
+            </div>
+
+            <form method="post" action="{% url 'logout' %}" class="inline">
+                {% csrf_token %}
+                <button type="submit"
+                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-transparent hover:border-rose-200 dark:hover:border-rose-900 transition">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path>
+                    </svg>
+                    <span class="hidden sm:inline">Odhlásit</span>
+                </button>
+            </form>
+        </div>
+
+    </div>
+</header>

@@ -3,6 +3,7 @@ from . import views
 
 urlpatterns = [
     path('', views.dashboard, name='dashboard'),
+    path('api/calendar-events/', views.calendar_events, name='calendar_events'),
     path('offer/<int:shift_id>/', views.offer_shift, name='offer_shift'),
     path('cancel-offer/<int:shift_id>/', views.cancel_offer, name='cancel_offer'),
     path('request/<int:shift_id>/', views.request_shift, name='request_shift'),

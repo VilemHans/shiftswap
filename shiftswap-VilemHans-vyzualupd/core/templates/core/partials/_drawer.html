@@ -1,0 +1,143 @@
+<div id="drawerOverlay" class="fixed inset-0 bg-slate-900/40 dark:bg-black/60 backdrop-blur-xs z-40 opacity-0 pointer-events-none transition-opacity duration-200 ease-out"></div>
+
+<aside id="drawerSidebar" aria-label="Navigační panel"
+       class="fixed top-0 left-0 h-full w-80 max-w-[85vw] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 shadow-xl z-50 transform -translate-x-full transition-transform duration-200 ease-out flex flex-col">
+
+    <div class="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-violet-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/25 shrink-0">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path>
+                </svg>
+            </div>
+            <div>
+                <h2 class="font-extrabold text-sm text-slate-900 dark:text-white leading-tight">Smart Shift-Swap</h2>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400">Navigace v aplikaci</p>
+            </div>
+        </div>
+
+        <button id="drawerCloseBtn" type="button" aria-label="Zavřít menu"
+                class="p-1.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"></path>
+            </svg>
+        </button>
+    </div>
+
+    <div class="p-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
+        <div class="flex items-center gap-3">
+            <div class="w-9 h-9 rounded-md bg-indigo-600 dark:bg-indigo-500 text-white flex items-center justify-center text-xs font-bold uppercase shadow-xs">
+                {{ request.user.username|slice:":2" }}
+            </div>
+            <div class="flex-1 min-w-0">
+                <div class="text-xs font-semibold text-slate-900 dark:text-white truncate">{{ request.user.username }}</div>
+                <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {% if user_profile %}
+                        {{ user_profile.get_role_display|default:"Zaměstnanec" }}
+                        {% if user_profile.company %} · {{ user_profile.company.name }}{% endif %}
+                    {% else %}
+                        Zaměstnanec
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 mt-3 text-center">
+            <div class="bg-white dark:bg-slate-800 p-2 rounded border border-slate-200 dark:border-slate-700">
+                <div class="text-[10px] font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Moje směny</div>
+                <div class="text-sm font-semibold text-slate-900 dark:text-white mt-0.5">{{ shifts_total }}</div>
+            </div>
+            <div class="bg-white dark:bg-slate-800 p-2 rounded border border-slate-200 dark:border-slate-700">
+                <div class="text-[10px] font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Burza směn</div>
+                <div class="text-sm font-semibold text-amber-600 dark:text-amber-400 mt-0.5">{{ market_total }}</div>
+            </div>
+        </div>
+    </div>
+
+    <nav class="flex-1 p-3 overflow-y-auto space-y-1 text-xs">
+        <div class="px-2 py-1 text-[10px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Pohledy</div>
+
+        <button type="button" onclick="switchView('all'); closeDrawer();" data-drawer-view="all"
+                class="drawer-nav-item w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700 dark:text-slate-300">
+            <div class="flex items-center gap-2.5">
+                <svg class="w-4 h-4 text-slate-500 dark:text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
+                    <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                    <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                    <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+                    <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+                </svg>
+                <span>Kompletní přehled</span>
+            </div>
+            <span class="text-[10px] text-slate-400 dark:text-slate-500">Vše</span>
+        </button>
+
+        <button type="button" onclick="switchView('shifts'); closeDrawer();" data-drawer-view="shifts"
+                class="drawer-nav-item w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700 dark:text-slate-300">
+            <div class="flex items-center gap-2.5">
+                <svg class="w-4 h-4 text-slate-500 dark:text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
+                </svg>
+                <span>Moje směny</span>
+            </div>
+            <span class="px-1.5 py-0.5 text-[10px] font-medium rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
+                {{ shifts_total }}
+            </span>
+        </button>
+
+        <button type="button" onclick="switchView('calendar'); closeDrawer();" data-drawer-view="calendar"
+                class="drawer-nav-item w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700 dark:text-slate-300">
+            <div class="flex items-center gap-2.5">
+                <svg class="w-4 h-4 text-slate-500 dark:text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
+                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                    <line x1="16" y1="2" x2="16" y2="6"></line>
+                    <line x1="8" y1="2" x2="8" y2="6"></line>
+                    <line x1="3" y1="10" x2="21" y2="10"></line>
+                </svg>
+                <span>Kalendář směn</span>
+            </div>
+        </button>
+
+        <button type="button" onclick="switchView('market'); closeDrawer();" data-drawer-view="market"
+                class="drawer-nav-item w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700 dark:text-slate-300">
+            <div class="flex items-center gap-2.5">
+                <svg class="w-4 h-4 text-amber-600 dark:text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"></path>
+                </svg>
+                <span>Směny k výměně</span>
+            </div>
+            {% if market_total %}
+                <span class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                    {{ market_total }}
+                </span>
+            {% endif %}
+        </button>
+
+        <div class="pt-3 border-t border-slate-100 dark:border-slate-800 mt-2">
+            <button type="button" onclick="toggleTheme()"
+                    class="w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition">
+                <div class="flex items-center gap-2.5">
+                    <svg class="w-4 h-4 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                    </svg>
+                    <span>Tmavý režim</span>
+                </div>
+                <div id="drawerThemeSwitchPill" class="w-9 h-5 rounded-full bg-slate-300 dark:bg-indigo-600 p-0.5 transition-colors flex items-center">
+                    <div class="w-4 h-4 rounded-full bg-white transform translate-x-0 dark:translate-x-4 transition-transform shadow-xs"></div>
+                </div>
+            </button>
+        </div>
+    </nav>
+
+    <div class="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
+        <div class="flex items-center gap-1.5">
+            <span class="px-1 py-0.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-[10px] font-mono text-slate-600 dark:text-slate-400">M</span>
+            <span>Menu</span>
+            <span class="px-1 py-0.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-[10px] font-mono text-slate-600 dark:text-slate-400 ml-1">ESC</span>
+            <span>Zavřít</span>
+        </div>
+        <form method="post" action="{% url 'logout' %}" class="inline">
+            {% csrf_token %}
+            <button type="submit" class="text-rose-600 dark:text-rose-400 hover:underline font-medium">Odhlásit se</button>
+        </form>
+    </div>
+</aside>

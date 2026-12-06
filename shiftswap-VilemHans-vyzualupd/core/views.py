@@ -1,4 +1,3 @@
-from datetime import datetime
 from django.conf import settings
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
@@ -6,10 +5,14 @@ from django.contrib.auth import login, logout
 from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
+from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
+from django.http import JsonResponse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_POST
-from .models import Shift, ShiftRequest, Profile, Company, ShiftSwapLog
+from .forms import ShiftCreateForm, has_overlapping_shift
+from .models import Shift, ShiftRequest, ShiftSwapLog
 
 
 def _get_user_profile(user):
@@ -21,17 +24,6 @@ def _is_manager_for_company(user, company):
     if not profile or profile.role != 'manager':
         return False
     return profile.company is None or profile.company == company
-
-
-def _has_overlapping_shift(user, start_time, end_time, exclude_shift_id=None):
-    qs = Shift.objects.filter(
-        user=user,
-        start_time__lt=end_time,
-        end_time__gt=start_time,
-    )
-    if exclude_shift_id is not None:
-        qs = qs.exclude(id=exclude_shift_id)
-    return qs.exists()
 
 
 def _format_shift_times(shift):
@@ -60,18 +52,23 @@ def _log_shift_action(shift, action, performed_by, from_user=None, to_user=None)
 @login_required(login_url='login')
 def dashboard(request):
     now = timezone.now()
-    user_shifts = list(Shift.objects.filter(user=request.user, end_time__gte=now).order_by('start_time'))
     user_profile = _get_user_profile(request.user)
     is_manager = bool(user_profile and user_profile.role == 'manager')
+
+    user_shifts_qs = Shift.objects.filter(user=request.user, end_time__gte=now).order_by('start_time')
+    user_shifts_all = list(user_shifts_qs)
+    shifts_page = Paginator(user_shifts_qs, 10).get_page(request.GET.get('shifts_page'))
 
     market_shifts_qs = (
         Shift.objects.filter(status='offered', end_time__gte=now)
         .exclude(user=request.user)
         .select_related('user', 'company')
+        .order_by('start_time')
     )
     if user_profile and user_profile.company:
         market_shifts_qs = market_shifts_qs.filter(company=user_profile.company)
-    market_shifts = list(market_shifts_qs.order_by('start_time'))
+
+    market_page = Paginator(market_shifts_qs, 10).get_page(request.GET.get('market_page'))
 
     pending_requests = ShiftRequest.objects.filter(
         offered_by=request.user,
@@ -86,11 +83,11 @@ def dashboard(request):
         ).values_list('shift_id', flat=True)
     )
 
-    for shift in market_shifts:
+    for shift in market_page:
         shift.is_requested = shift.id in user_requested_shift_ids
         shift.has_conflict = any(
             s.start_time < shift.end_time and s.end_time > shift.start_time
-            for s in user_shifts
+            for s in user_shifts_all
         )
 
     # Odeslané žádosti přihlášeného uživatele (přehled mých žádostí)
@@ -101,7 +98,7 @@ def dashboard(request):
     # Manažerská data (zaměstnanci provozovny + čekající výměny v provozovně + log výměn)
     company_employees = []
     company_pending_requests = []
-    swap_logs = []
+    swap_logs_page = None
     if is_manager:
         if user_profile.company:
             company_employees = User.objects.filter(profile__company=user_profile.company).order_by('username')
@@ -109,24 +106,79 @@ def dashboard(request):
                 status='pending',
                 shift__company=user_profile.company
             ).exclude(offered_by=request.user).select_related('shift', 'offered_by', 'accepted_by').order_by('-created_at')
-            swap_logs = ShiftSwapLog.objects.filter(
+            swap_logs_qs = ShiftSwapLog.objects.filter(
                 company=user_profile.company
-            ).select_related('from_user', 'to_user', 'performed_by')[:20]
+            ).select_related('from_user', 'to_user', 'performed_by')
         else:
             company_employees = User.objects.all().order_by('username')
             company_pending_requests = ShiftRequest.objects.filter(
                 status='pending'
             ).exclude(offered_by=request.user).select_related('shift', 'offered_by', 'accepted_by').order_by('-created_at')
-            swap_logs = ShiftSwapLog.objects.select_related('from_user', 'to_user', 'performed_by')[:20]
+            swap_logs_qs = ShiftSwapLog.objects.select_related('from_user', 'to_user', 'performed_by')
+        swap_logs_page = Paginator(swap_logs_qs, 10).get_page(request.GET.get('logs_page'))
 
-    # Příprava událostí pro FullCalendar v lokálním časovém pásmu
+    return render(request, 'core/dashboard.html', {
+        'shifts': shifts_page,
+        'shifts_total': shifts_page.paginator.count,
+        'market_shifts': market_page,
+        'market_total': market_page.paginator.count,
+        'user_requested_shift_ids': user_requested_shift_ids,
+        'pending_requests': pending_requests,
+        'my_sent_requests': my_sent_requests,
+        'user_profile': user_profile,
+        'is_manager': is_manager,
+        'company_employees': company_employees,
+        'company_pending_requests': company_pending_requests,
+        'swap_logs': swap_logs_page,
+    })
+
+
+def _parse_iso_param(value):
+    if not value:
+        return None
+    dt = parse_datetime(value)
+    if dt is not None and timezone.is_naive(dt):
+        dt = timezone.make_aware(dt, timezone.get_current_timezone())
+    return dt
+
+
+@login_required(login_url='login')
+def calendar_events(request):
+    now = timezone.now()
+    start_dt = _parse_iso_param(request.GET.get('start'))
+    end_dt = _parse_iso_param(request.GET.get('end'))
+
+    user_profile = _get_user_profile(request.user)
+    user_shifts_qs = Shift.objects.filter(user=request.user).order_by('start_time')
+    if start_dt and end_dt:
+        user_shifts_qs = user_shifts_qs.filter(start_time__lt=end_dt, end_time__gt=start_dt)
+
+    user_shifts = list(user_shifts_qs)
+
+    market_shifts_qs = (
+        Shift.objects.filter(status='offered', end_time__gte=now)
+        .exclude(user=request.user)
+        .select_related('user', 'company')
+        .order_by('start_time')
+    )
+    if user_profile and user_profile.company:
+        market_shifts_qs = market_shifts_qs.filter(company=user_profile.company)
+    if start_dt and end_dt:
+        market_shifts_qs = market_shifts_qs.filter(start_time__lt=end_dt, end_time__gt=start_dt)
+
+    user_requested_shift_ids = set(
+        ShiftRequest.objects.filter(
+            accepted_by=request.user,
+            status='pending'
+        ).values_list('shift_id', flat=True)
+    )
+
     events = []
-
-    # 1. Moje směny
     for shift in user_shifts:
         is_offered = shift.status == 'offered'
         status_label = "Nabídnuto k výměně" if is_offered else "Přiřazená směna"
         start_iso, end_iso, date_str = _format_shift_times(shift)
+        is_past = shift.end_time < now
 
         events.append({
             'id': shift.id,
@@ -143,15 +195,18 @@ def dashboard(request):
                 'owner': request.user.username,
                 'isOwner': True,
                 'note': shift.note or 'Bez poznámky',
-                'canOffer': shift.status == 'assigned',
-                'canCancelOffer': shift.status == 'offered',
+                'canOffer': shift.status == 'assigned' and not is_past,
+                'canCancelOffer': shift.status == 'offered' and not is_past,
                 'dateStr': date_str,
             }
         })
 
-    # 2. Volné směny z burzy
-    for shift in market_shifts:
-        is_req = shift.is_requested
+    for shift in market_shifts_qs:
+        is_req = shift.id in user_requested_shift_ids
+        has_conflict = any(
+            s.start_time < shift.end_time and s.end_time > shift.start_time
+            for s in user_shifts
+        )
         title_prefix = "Zažádáno" if is_req else "Volná"
         owner_name = shift.user.username if shift.user else "Kolega"
         start_iso, end_iso, date_str = _format_shift_times(shift)
@@ -172,24 +227,12 @@ def dashboard(request):
                 'isOwner': False,
                 'note': shift.note or 'Bez poznámky',
                 'isRequested': is_req,
-                'hasConflict': shift.has_conflict,
+                'hasConflict': has_conflict,
                 'dateStr': date_str,
             }
         })
 
-    return render(request, 'core/dashboard.html', {
-        'shifts': user_shifts,
-        'market_shifts': market_shifts,
-        'user_requested_shift_ids': user_requested_shift_ids,
-        'pending_requests': pending_requests,
-        'my_sent_requests': my_sent_requests,
-        'user_profile': user_profile,
-        'is_manager': is_manager,
-        'company_employees': company_employees,
-        'company_pending_requests': company_pending_requests,
-        'swap_logs': swap_logs,
-        'calendar_events': events,
-    })
+    return JsonResponse(events, safe=False)
 
 
 @login_required(login_url='login')
@@ -240,7 +283,7 @@ def request_shift(request, shift_id):
             messages.error(request, "Nelze žádat o směnu z jiné provozovny.")
             return redirect('dashboard')
 
-        if _has_overlapping_shift(request.user, shift.start_time, shift.end_time):
+        if has_overlapping_shift(request.user, shift.start_time, shift.end_time):
             messages.error(request, "Nelze zažádat o směnu: časově se překrývá s vaší stávající směnou.")
             return redirect('dashboard')
 
@@ -290,7 +333,7 @@ def approve_request(request, request_id):
             messages.error(request, "Směnu již nelze převést (není v nabídce nebo již proběhla).")
             return redirect('dashboard')
 
-        if _has_overlapping_shift(shift_request.accepted_by, shift.start_time, shift.end_time, exclude_shift_id=shift.id):
+        if has_overlapping_shift(shift_request.accepted_by, shift.start_time, shift.end_time, exclude_shift_id=shift.id):
             messages.error(
                 request,
                 f"Žádost nelze schválit: uživatel {shift_request.accepted_by.username} má v tomto čase jinou směnu."
@@ -352,55 +395,17 @@ def create_shift(request):
         messages.error(request, "Směny může vytvářet pouze manažer.")
         return redirect('dashboard')
 
-    employee_id = request.POST.get('employee_id')
-    start_raw = request.POST.get('start_time')
-    end_raw = request.POST.get('end_time')
-    note = (request.POST.get('note') or '').strip()
-
-    if not employee_id or not start_raw or not end_raw:
-        messages.error(request, "Vyplňte zaměstnance, začátek i konec směny.")
-        return redirect('dashboard')
-
-    target_user = get_object_or_404(User, id=employee_id)
-    target_profile = _get_user_profile(target_user)
-    if user_profile.company and (not target_profile or target_profile.company != user_profile.company):
-        messages.error(request, "Nelze přiřadit směnu zaměstnanci z jiné provozovny.")
-        return redirect('dashboard')
-
-    try:
-        start_dt = datetime.fromisoformat(start_raw)
-        end_dt = datetime.fromisoformat(end_raw)
-        if timezone.is_naive(start_dt):
-            start_dt = timezone.make_aware(start_dt, timezone.get_current_timezone())
-        if timezone.is_naive(end_dt):
-            end_dt = timezone.make_aware(end_dt, timezone.get_current_timezone())
-    except ValueError:
-        messages.error(request, "Neplatný formát data nebo času.")
-        return redirect('dashboard')
-
-    if end_dt <= start_dt:
-        messages.error(request, "Konec směny musí být až po jejím začátku.")
-        return redirect('dashboard')
-
-    if _has_overlapping_shift(target_user, start_dt, end_dt):
-        messages.error(request, f"Zaměstnanec {target_user.username} již má v tomto čase jinou směnu.")
-        return redirect('dashboard')
-
-    company = user_profile.company or (target_profile.company if target_profile else None) or Company.objects.first()
-    if not company:
-        messages.error(request, "Není definována žádná provozovna pro přiřazení směny.")
-        return redirect('dashboard')
-
-    created_shift = Shift.objects.create(
-        user=target_user,
-        company=company,
-        start_time=start_dt,
-        end_time=end_dt,
-        note=note,
-        status='assigned',
-    )
-    _log_shift_action(created_shift, 'created', performed_by=request.user, to_user=target_user)
-    messages.success(request, f"Nová směna byla přiřazena zaměstnanci {target_user.username}.")
+    form = ShiftCreateForm(request.POST, manager_profile=user_profile)
+    if form.is_valid():
+        created_shift = form.save()
+        _log_shift_action(created_shift, 'created', performed_by=request.user, to_user=created_shift.user)
+        messages.success(request, f"Nová směna byla přiřazena zaměstnanci {created_shift.user.username}.")
+    else:
+        for error_list in form.errors.values():
+            for err in error_list:
+                messages.error(request, err)
+                break
+            break
     return redirect('dashboard')
 
 

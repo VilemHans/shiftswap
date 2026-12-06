@@ -1,0 +1,33 @@
+{% load static %}<!DOCTYPE html>
+<html lang="cs" class="min-h-full bg-slate-50 dark:bg-slate-950">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Smart Shift-Swap{% endblock %}</title>
+    <!-- Inter Font -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <!-- Immediate theme initialization script (prevents flash of wrong theme) -->
+    <script>
+        (function() {
+            var savedTheme = localStorage.getItem('shift_swap_theme');
+            if (savedTheme === 'dark' || (!savedTheme && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+                document.documentElement.classList.add('dark');
+            } else {
+                document.documentElement.classList.remove('dark');
+            }
+        })();
+    </script>
+
+    <link rel="stylesheet" href="{% static 'core/css/tailwind.css' %}">
+    <link rel="stylesheet" href="{% static 'core/css/app.css' %}">
+    {% block extra_head %}{% endblock %}
+</head>
+<body data-csrf-token="{{ csrf_token }}" class="{% block body_class %}min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 antialiased transition-colors duration-150{% endblock %}">
+    {% block content %}{% endblock %}
+    <script src="{% static 'core/js/app.js' %}"></script>
+    {% block extra_scripts %}{% endblock %}
+</body>
+</html>

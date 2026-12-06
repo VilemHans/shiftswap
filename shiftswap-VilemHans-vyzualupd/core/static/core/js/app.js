@@ -1,0 +1,363 @@
+let calendarInstance = null;
+let isDrawerOpen = false;
+let pendingConfirmForm = null;
+
+function toggleTheme() {
+    const html = document.documentElement;
+    const isDark = html.classList.contains('dark');
+    if (isDark) {
+        html.classList.remove('dark');
+        localStorage.setItem('shift_swap_theme', 'light');
+    } else {
+        html.classList.add('dark');
+        localStorage.setItem('shift_swap_theme', 'dark');
+    }
+    if (calendarInstance) {
+        requestAnimationFrame(() => {
+            calendarInstance.render();
+        });
+    }
+}
+
+function fillCredentials(username, password) {
+    const u = document.getElementById('id_username');
+    const p = document.getElementById('id_password');
+    if (u) u.value = username;
+    if (p) p.value = password;
+}
+
+function openDrawer() {
+    const drawerOverlay = document.getElementById('drawerOverlay');
+    const drawerSidebar = document.getElementById('drawerSidebar');
+    const drawerToggleBtn = document.getElementById('drawerToggleBtn');
+    if (!drawerOverlay || !drawerSidebar || !drawerToggleBtn) return;
+
+    drawerOverlay.classList.remove('opacity-0', 'pointer-events-none');
+    drawerOverlay.classList.add('opacity-100');
+    drawerSidebar.classList.remove('-translate-x-full');
+    drawerToggleBtn.setAttribute('aria-expanded', 'true');
+    document.body.classList.add('overflow-hidden');
+    isDrawerOpen = true;
+}
+
+function closeDrawer() {
+    const drawerOverlay = document.getElementById('drawerOverlay');
+    const drawerSidebar = document.getElementById('drawerSidebar');
+    const drawerToggleBtn = document.getElementById('drawerToggleBtn');
+    if (!drawerOverlay || !drawerSidebar || !drawerToggleBtn) return;
+
+    drawerOverlay.classList.remove('opacity-100');
+    drawerOverlay.classList.add('opacity-0', 'pointer-events-none');
+    drawerSidebar.classList.add('-translate-x-full');
+    drawerToggleBtn.setAttribute('aria-expanded', 'false');
+    document.body.classList.remove('overflow-hidden');
+    isDrawerOpen = false;
+}
+
+function switchView(viewName) {
+    const sections = {
+        'shifts': document.getElementById('section-shifts'),
+        'market': document.getElementById('section-market'),
+        'calendar': document.getElementById('section-calendar')
+    };
+    if (!sections.shifts || !sections.market || !sections.calendar) return;
+
+    const viewTitles = {
+        'shifts': 'Moje nadcházející směny',
+        'market': 'Burza směn (Volné směny)',
+        'calendar': 'Kalendář směn',
+        'all': 'Všechny sekce'
+    };
+
+    if (viewName === 'all') {
+        Object.values(sections).forEach(sec => sec.classList.remove('hidden'));
+        document.getElementById('viewBanner').classList.add('hidden');
+        document.getElementById('currentViewBadgeText').textContent = 'Všechny sekce';
+    } else {
+        Object.entries(sections).forEach(([key, sec]) => {
+            if (key === viewName) {
+                sec.classList.remove('hidden');
+            } else {
+                sec.classList.add('hidden');
+            }
+        });
+
+        const banner = document.getElementById('viewBanner');
+        banner.classList.remove('hidden');
+        document.getElementById('viewBannerTitle').textContent = viewTitles[viewName];
+        document.getElementById('currentViewBadgeText').textContent = viewTitles[viewName];
+    }
+
+    document.querySelectorAll('.drawer-nav-item').forEach(item => {
+        if (item.getAttribute('data-drawer-view') === viewName) {
+            item.classList.add('active');
+        } else {
+            item.classList.remove('active');
+        }
+    });
+
+    document.querySelectorAll('.quick-pill').forEach(pill => {
+        if (pill.getAttribute('data-pill-view') === viewName) {
+            pill.classList.add('text-slate-900', 'dark:text-white', 'bg-white', 'dark:bg-slate-700', 'shadow-2xs', 'font-semibold');
+            pill.classList.remove('text-slate-600', 'dark:text-slate-400');
+        } else {
+            pill.classList.remove('text-slate-900', 'dark:text-white', 'bg-white', 'dark:bg-slate-700', 'shadow-2xs', 'font-semibold');
+            pill.classList.add('text-slate-600', 'dark:text-slate-400');
+        }
+    });
+
+    try {
+        localStorage.setItem('shift_swap_view', viewName);
+    } catch (e) {}
+
+    const hashMapping = {
+        'shifts': '#moje-smeny',
+        'market': '#burza',
+        'calendar': '#kalendar',
+        'all': '#vse'
+    };
+    if (history.replaceState) {
+        history.replaceState(null, '', hashMapping[viewName] || '#vse');
+    }
+
+    if ((viewName === 'calendar' || viewName === 'all') && calendarInstance) {
+        requestAnimationFrame(() => {
+            calendarInstance.updateSize();
+        });
+    }
+}
+
+function getCsrfToken() {
+    return document.body.dataset.csrfToken || '';
+}
+
+function buildModalActionForm(actionUrl, label, btnClasses, confirmText) {
+    const confirmAttr = confirmText ? `data-confirm="${confirmText.replace(/"/g, '&quot;')}"` : '';
+    return `
+        <form method="post" action="${actionUrl}" class="inline" ${confirmAttr}>
+            <input type="hidden" name="csrfmiddlewaretoken" value="${getCsrfToken()}">
+            <button type="submit" class="${btnClasses}">${label}</button>
+        </form>
+    `;
+}
+
+function openShiftModal(eventObj) {
+    const shiftModal = document.getElementById('shiftDetailModal');
+    const shiftModalCard = document.getElementById('shiftDetailModalCard');
+    if (!shiftModal || !shiftModalCard) return;
+
+    const props = eventObj.extendedProps || {};
+    const startDate = eventObj.start ? new Date(eventObj.start).toLocaleString('cs-CZ', { dateStyle: 'full', timeStyle: 'short' }) : '—';
+    const endDate = eventObj.end ? new Date(eventObj.end).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' }) : '';
+
+    document.getElementById('modalTitle').textContent = eventObj.title || 'Detail směny';
+    document.getElementById('modalTime').textContent = props.dateStr || `${startDate} – ${endDate}`;
+    document.getElementById('modalOwner').textContent = props.owner || '—';
+    document.getElementById('modalStatus').textContent = props.statusLabel || 'Přiřazeno';
+    document.getElementById('modalNote').textContent = props.note || 'Bez poznámky';
+
+    const badge = document.getElementById('modalTypeBadge');
+    const actionContainer = document.getElementById('modalActionContainer');
+    actionContainer.innerHTML = '';
+
+    if (props.type === 'my_shift') {
+        badge.textContent = 'Moje směna';
+        badge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800';
+
+        if (props.canOffer) {
+            actionContainer.innerHTML = buildModalActionForm(
+                `/offer/${props.shiftId}/`,
+                'Nabídnout k výměně',
+                'px-3 py-1.5 rounded bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs',
+                'Opravdu chcete nabídnout tuto směnu k výměně?'
+            );
+        } else if (props.canCancelOffer) {
+            actionContainer.innerHTML = buildModalActionForm(
+                `/cancel-offer/${props.shiftId}/`,
+                'Vzít zpět',
+                'px-3 py-1.5 rounded bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-700 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 text-xs font-medium transition shadow-2xs',
+                ''
+            );
+        }
+    } else {
+        badge.textContent = 'Burza směn';
+        badge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800';
+
+        if (props.isRequested) {
+            actionContainer.innerHTML = buildModalActionForm(
+                `/cancel-request/${props.shiftId}/`,
+                'Zrušit žádost',
+                'px-3 py-1.5 rounded bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-slate-200 dark:border-slate-700 text-xs font-medium transition shadow-2xs',
+                'Opravdu chcete zrušit svou žádost o tuto směnu?'
+            );
+        } else if (props.hasConflict) {
+            actionContainer.innerHTML = `
+                <span class="px-3 py-1.5 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-medium">
+                    Překrývá se s vaší směnou
+                </span>
+            `;
+        } else {
+            actionContainer.innerHTML = buildModalActionForm(
+                `/request/${props.shiftId}/`,
+                'Mám zájem o směnu',
+                'px-3 py-1.5 rounded bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs',
+                'Opravdu chcete požádat o tuto směnu?'
+            );
+        }
+    }
+
+    shiftModal.classList.remove('opacity-0', 'pointer-events-none');
+    shiftModal.classList.add('opacity-100');
+    shiftModalCard.classList.remove('scale-95');
+    shiftModalCard.classList.add('scale-100');
+}
+
+function closeShiftModal() {
+    const shiftModal = document.getElementById('shiftDetailModal');
+    const shiftModalCard = document.getElementById('shiftDetailModalCard');
+    if (!shiftModal || !shiftModalCard) return;
+
+    shiftModal.classList.remove('opacity-100');
+    shiftModal.classList.add('opacity-0', 'pointer-events-none');
+    shiftModalCard.classList.remove('scale-100');
+    shiftModalCard.classList.add('scale-95');
+}
+
+function openConfirmModal(message, form) {
+    const modal = document.getElementById('confirmActionModal');
+    const card = document.getElementById('confirmActionModalCard');
+    const msgEl = document.getElementById('confirmModalMessage');
+    if (!modal || !card || !msgEl) {
+        if (window.confirm(message)) {
+            form.dataset.confirmed = 'true';
+            form.submit();
+        }
+        return;
+    }
+
+    pendingConfirmForm = form;
+    msgEl.textContent = message;
+    modal.classList.remove('opacity-0', 'pointer-events-none');
+    modal.classList.add('opacity-100');
+    card.classList.remove('scale-95');
+    card.classList.add('scale-100');
+}
+
+function closeConfirmModal() {
+    const modal = document.getElementById('confirmActionModal');
+    const card = document.getElementById('confirmActionModalCard');
+    if (!modal || !card) return;
+
+    pendingConfirmForm = null;
+    modal.classList.remove('opacity-100');
+    modal.classList.add('opacity-0', 'pointer-events-none');
+    card.classList.remove('scale-100');
+    card.classList.add('scale-95');
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    const drawerOverlay = document.getElementById('drawerOverlay');
+    const drawerToggleBtn = document.getElementById('drawerToggleBtn');
+    const drawerCloseBtn = document.getElementById('drawerCloseBtn');
+
+    if (drawerToggleBtn) drawerToggleBtn.addEventListener('click', openDrawer);
+    if (drawerCloseBtn) drawerCloseBtn.addEventListener('click', closeDrawer);
+    if (drawerOverlay) drawerOverlay.addEventListener('click', closeDrawer);
+
+    const shiftModal = document.getElementById('shiftDetailModal');
+    if (shiftModal) {
+        shiftModal.addEventListener('click', function(e) {
+            if (e.target === shiftModal) closeShiftModal();
+        });
+    }
+
+    const confirmModal = document.getElementById('confirmActionModal');
+    const confirmSubmitBtn = document.getElementById('confirmModalSubmitBtn');
+    if (confirmModal) {
+        confirmModal.addEventListener('click', function(e) {
+            if (e.target === confirmModal) closeConfirmModal();
+        });
+    }
+    if (confirmSubmitBtn) {
+        confirmSubmitBtn.addEventListener('click', function() {
+            if (pendingConfirmForm) {
+                const formToSubmit = pendingConfirmForm;
+                formToSubmit.dataset.confirmed = 'true';
+                closeConfirmModal();
+                formToSubmit.submit();
+            }
+        });
+    }
+
+    // Intercept forms with data-confirm attribute
+    document.addEventListener('submit', function(e) {
+        const form = e.target;
+        if (form && form.dataset && form.dataset.confirm && form.dataset.confirmed !== 'true') {
+            e.preventDefault();
+            openConfirmModal(form.dataset.confirm, form);
+        }
+    });
+
+    // Keyboard navigation (ESC = close modals/drawer, M = open menu)
+    document.addEventListener('keydown', function(event) {
+        if (['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) return;
+
+        if (event.key === 'Escape') {
+            if (isDrawerOpen) closeDrawer();
+            closeShiftModal();
+            closeConfirmModal();
+        } else if ((event.key === 'm' || event.key === 'M') && !isDrawerOpen) {
+            openDrawer();
+        }
+    });
+
+    // FullCalendar initialization with JSON endpoint
+    const calendarEl = document.getElementById('calendar');
+    if (calendarEl && typeof FullCalendar !== 'undefined') {
+        const eventsUrl = calendarEl.dataset.eventsUrl || '/api/calendar-events/';
+        calendarInstance = new FullCalendar.Calendar(calendarEl, {
+            initialView: 'dayGridMonth',
+            locale: 'cs',
+            timeZone: 'local',
+            firstDay: 1,
+            height: 'auto',
+            headerToolbar: {
+                left: 'prev,next today',
+                center: 'title',
+                right: 'dayGridMonth,timeGridWeek'
+            },
+            buttonText: {
+                today: 'Dnes',
+                month: 'Měsíc',
+                week: 'Týden'
+            },
+            events: eventsUrl,
+            eventTimeFormat: {
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false
+            },
+            eventClick: function(info) {
+                openShiftModal(info.event);
+            }
+        });
+        calendarInstance.render();
+    }
+
+    if (document.getElementById('section-shifts')) {
+        const hash = window.location.hash;
+        let initialView = 'all';
+
+        if (hash === '#moje-smeny') initialView = 'shifts';
+        else if (hash === '#burza' || hash === '#vymena') initialView = 'market';
+        else if (hash === '#kalendar') initialView = 'calendar';
+        else if (hash === '#vse') initialView = 'all';
+        else {
+            const savedView = localStorage.getItem('shift_swap_view');
+            if (savedView && ['shifts', 'market', 'calendar', 'all'].includes(savedView)) {
+                initialView = savedView;
+            }
+        }
+        switchView(initialView);
+    }
+});

@@ -1,0 +1,202 @@
+body {
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+/* Direct styling for theme toggle icons */
+html:not(.dark) #themeIconSun { display: none !important; }
+html:not(.dark) #themeIconMoon { display: block !important; }
+.dark #themeIconSun { display: block !important; }
+.dark #themeIconMoon { display: none !important; }
+
+/* FullCalendar - Light Mode */
+.fc {
+    --fc-border-color: #e2e8f0;
+    --fc-button-bg-color: #ffffff;
+    --fc-button-border-color: #cbd5e1;
+    --fc-button-text-color: #1e293b;
+    --fc-button-hover-bg-color: #f8fafc;
+    --fc-button-hover-border-color: #94a3b8;
+    --fc-button-active-bg-color: #0f172a;
+    --fc-button-active-border-color: #0f172a;
+    --fc-button-active-text-color: #ffffff;
+    --fc-today-bg-color: #f8fafc;
+    font-family: inherit;
+}
+.fc .fc-toolbar {
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-bottom: 1.25rem !important;
+    align-items: center;
+}
+.fc .fc-toolbar-title {
+    font-size: 1.125rem !important;
+    font-weight: 600 !important;
+    color: #0f172a !important;
+    letter-spacing: -0.015em;
+}
+.fc .fc-button {
+    border-radius: 6px !important;
+    padding: 0.35rem 0.75rem !important;
+    font-weight: 500 !important;
+    font-size: 0.8125rem !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    transition: all 0.15s ease;
+    text-transform: capitalize;
+}
+.fc .fc-button-primary:not(:disabled).fc-button-active {
+    background-color: #0f172a !important;
+    border-color: #0f172a !important;
+    color: #ffffff !important;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.15);
+}
+.fc .fc-event {
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-weight: 500;
+    font-size: 0.75rem;
+    border: none;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+}
+.fc .fc-event:hover {
+    opacity: 0.9;
+}
+.fc-theme-standard td, .fc-theme-standard th {
+    border-color: #f1f5f9;
+}
+.fc .fc-col-header-cell-cushion {
+    font-weight: 600;
+    color: #64748b;
+    padding: 8px 0;
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+.fc .fc-daygrid-day-number {
+    font-weight: 500;
+    color: #475569;
+    padding: 4px 6px;
+    font-size: 0.8125rem;
+}
+html:not(.dark) .fc .fc-day-today {
+    background-color: #f8fafc !important;
+}
+.fc .fc-daygrid-day-top {
+    flex-direction: row;
+}
+
+/* FullCalendar - Dark Mode Overrides */
+.dark .fc {
+    --fc-border-color: #334155;
+    --fc-button-bg-color: #1e293b;
+    --fc-button-border-color: #475569;
+    --fc-button-text-color: #f1f5f9;
+    --fc-button-hover-bg-color: #334155;
+    --fc-button-hover-border-color: #64748b;
+    --fc-button-active-bg-color: #4f46e5;
+    --fc-button-active-border-color: #6366f1;
+    --fc-button-active-text-color: #ffffff;
+    --fc-today-bg-color: rgba(51, 65, 85, 0.4) !important;
+    --fc-page-bg-color: #0f172a;
+    --fc-neutral-bg-color: rgba(51, 65, 85, 0.25);
+    --fc-list-event-hover-bg-color: #1e293b;
+}
+.dark .fc .fc-toolbar-title {
+    color: #f8fafc !important;
+}
+.dark .fc .fc-col-header-cell {
+    background-color: #1e293b !important;
+}
+.dark .fc .fc-col-header-cell-cushion {
+    color: #94a3b8 !important;
+}
+.dark .fc .fc-daygrid-day-number {
+    color: #cbd5e1 !important;
+}
+.dark .fc-theme-standard td,
+.dark .fc-theme-standard th {
+    border-color: #334155 !important;
+}
+.dark .fc .fc-scrollgrid {
+    border-color: #334155 !important;
+}
+.dark .fc .fc-day-today {
+    background-color: rgba(51, 65, 85, 0.35) !important;
+}
+.dark .fc .fc-day-other {
+    background-color: rgba(15, 23, 42, 0.4) !important;
+}
+.dark .fc .fc-day-other .fc-daygrid-day-number {
+    color: #475569 !important;
+}
+.dark .fc .fc-button-primary:not(:disabled):hover {
+    background-color: #334155 !important;
+    border-color: #64748b !important;
+    color: #ffffff !important;
+}
+.dark .fc .fc-button-primary:not(:disabled).fc-button-active {
+    background-color: #4f46e5 !important;
+    border-color: #6366f1 !important;
+    color: #ffffff !important;
+}
+
+/* Drawer list active state */
+.drawer-nav-item {
+    position: relative;
+    transition: all 0.15s ease;
+}
+.drawer-nav-item:hover {
+    background-color: #f1f5f9;
+}
+.dark .drawer-nav-item:hover {
+    background-color: #1e293b;
+    color: #f8fafc;
+}
+.drawer-nav-item.active {
+    background-color: #f1f5f9;
+    color: #0f172a;
+    font-weight: 600;
+}
+.dark .drawer-nav-item.active {
+    background-color: #1e293b;
+    color: #f8fafc;
+    font-weight: 600;
+}
+.drawer-nav-item.active::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 15%;
+    bottom: 15%;
+    width: 3px;
+    border-radius: 0 2px 2px 0;
+    background-color: #0f172a;
+}
+.dark .drawer-nav-item.active::before {
+    background-color: #6366f1;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
+}
+.dark ::-webkit-scrollbar-thumb {
+    background: #334155;
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+    background: #475569;
+}
