@@ -4,6 +4,7 @@ from . import views
 urlpatterns = [
     path('', views.dashboard, name='dashboard'),
     path('api/calendar-events/', views.calendar_events, name='calendar_events'),
+    path('api/calendar-events/<int:shift_id>/move/', views.move_calendar_shift, name='move_calendar_shift'),
     path('offer/<int:shift_id>/', views.offer_shift, name='offer_shift'),
     path('cancel-offer/<int:shift_id>/', views.cancel_offer, name='cancel_offer'),
     path('request/<int:shift_id>/', views.request_shift, name='request_shift'),
@@ -18,6 +19,9 @@ urlpatterns = [
     path('password/reset/', views.password_reset, name='password_reset'),
     path('employee/create/', views.create_employee, name='create_employee'),
     path('employee/<int:user_id>/manage/', views.manage_employee, name='manage_employee'),
+    path('position/create/', views.create_position, name='create_position'),
+    path('position/<int:position_id>/delete/', views.delete_position, name='delete_position'),
+    path('company/settings/', views.update_company_settings, name='update_company_settings'),
     path('notifications/read/', views.mark_notifications_read, name='notifications_read'),
     path('login/', views.login_view, name='login'),
     path('logout/', views.logout_view, name='logout'),

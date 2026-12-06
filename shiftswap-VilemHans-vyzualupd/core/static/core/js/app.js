@@ -179,6 +179,10 @@ function openShiftModal(eventObj) {
                 ''
             );
         }
+    } else if (props.type === 'manager_shift') {
+        badge.textContent = 'Směna zaměstnance';
+        badge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800';
+        actionContainer.innerHTML = '<span class="text-xs text-slate-500">Čas lze upravit přetažením v kalendáři.</span>';
     } else {
         badge.textContent = 'Burza směn';
         badge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800';
@@ -315,6 +319,32 @@ document.addEventListener('DOMContentLoaded', function() {
     const calendarEl = document.getElementById('calendar');
     if (calendarEl && typeof FullCalendar !== 'undefined') {
         const eventsUrl = calendarEl.dataset.eventsUrl || '/api/calendar-events/';
+        const isManagerCalendar = calendarEl.dataset.managerCalendar === 'true';
+        const moveUrlTemplate = calendarEl.dataset.moveUrlTemplate;
+        const employeeFilter = document.getElementById('calendarEmployeeFilter');
+        const moveShift = async function(info) {
+            const shiftId = info.event.extendedProps.shiftId;
+            const moveUrl = moveUrlTemplate.replace('/0/move/', `/${shiftId}/move/`);
+            const formData = new FormData();
+            formData.append('start', info.event.startStr);
+            if (info.event.endStr) formData.append('end', info.event.endStr);
+            try {
+                const response = await fetch(moveUrl, {
+                    method: 'POST',
+                    headers: {'X-CSRFToken': getCsrfToken()},
+                    body: formData,
+                    credentials: 'same-origin'
+                });
+                const result = await response.json();
+                if (!response.ok) {
+                    info.revert();
+                    window.alert(result.error || 'Směnu se nepodařilo přesunout.');
+                }
+            } catch (error) {
+                info.revert();
+                window.alert('Při ukládání směny došlo k chybě. Zkuste to znovu.');
+            }
+        };
         calendarInstance = new FullCalendar.Calendar(calendarEl, {
             initialView: 'dayGridMonth',
             locale: 'cs',
@@ -331,7 +361,27 @@ document.addEventListener('DOMContentLoaded', function() {
                 month: 'Měsíc',
                 week: 'Týden'
             },
-            events: eventsUrl,
+            editable: isManagerCalendar,
+            eventStartEditable: isManagerCalendar,
+            eventDurationEditable: isManagerCalendar,
+            events: function(fetchInfo, successCallback, failureCallback) {
+                const url = new URL(eventsUrl, window.location.origin);
+                if (isManagerCalendar) {
+                    url.searchParams.set('all', '1');
+                    if (employeeFilter && employeeFilter.value) {
+                        url.searchParams.set('employee', employeeFilter.value);
+                    }
+                }
+                url.searchParams.set('start', fetchInfo.startStr);
+                url.searchParams.set('end', fetchInfo.endStr);
+                fetch(url, {credentials: 'same-origin'})
+                    .then(response => {
+                        if (!response.ok) throw new Error('Kalendář se nepodařilo načíst.');
+                        return response.json();
+                    })
+                    .then(successCallback)
+                    .catch(failureCallback);
+            },
             eventTimeFormat: {
                 hour: '2-digit',
                 minute: '2-digit',
@@ -339,9 +389,16 @@ document.addEventListener('DOMContentLoaded', function() {
             },
             eventClick: function(info) {
                 openShiftModal(info.event);
-            }
+            },
+            eventDrop: moveShift,
+            eventResize: moveShift
         });
         calendarInstance.render();
+        if (employeeFilter) {
+            employeeFilter.addEventListener('change', function() {
+                calendarInstance.refetchEvents();
+            });
+        }
     }
 
     if (document.getElementById('section-shifts')) {

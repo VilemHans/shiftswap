@@ -111,6 +111,7 @@ class ShiftSwapLog(models.Model):
         ('offered', 'Nabídnuto na burzu'),
         ('cancelled_offer', 'Nabídka stažena'),
         ('created', 'Směna vytvořena manažerem'),
+        ('edited', 'Směna upravena manažerem'),
     )
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='swap_logs')
     shift = models.ForeignKey(Shift, on_delete=models.SET_NULL, null=True, blank=True, related_name='logs')

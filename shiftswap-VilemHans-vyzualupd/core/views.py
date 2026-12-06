@@ -2,20 +2,27 @@ from django.conf import settings
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.contrib.auth import login, logout, update_session_auth_hash
-from django.contrib.auth.forms import AuthenticationForm, PasswordChangeForm, SetPasswordForm
+from django.contrib.auth.forms import AuthenticationForm, PasswordChangeForm
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
 from django.http import JsonResponse
 from django.utils import timezone
+from django.utils.crypto import get_random_string
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_POST
 from django.core.mail import send_mail
+from smtplib import SMTPException
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
+import logging
 from datetime import timedelta
 from django.contrib.auth.forms import PasswordResetForm
 from .forms import ShiftCreateForm, has_overlapping_shift, has_rest_violation, has_weekly_limit_violation
 from .models import Company, Position, Profile, Shift, ShiftRequest, ShiftSwapLog, Notification
+
+logger = logging.getLogger(__name__)
 
 
 def _get_user_profile(user):
@@ -58,9 +65,9 @@ def _notify(user, title, message):
     Notification.objects.create(user=user, title=title, message=message)
     if user.email:
         try:
-            send_mail(title, message, settings.DEFAULT_FROM_EMAIL if hasattr(settings, 'DEFAULT_FROM_EMAIL') else None, [user.email], fail_silently=True)
-        except Exception:
-            pass
+            send_mail(title, message, settings.DEFAULT_FROM_EMAIL, [user.email], fail_silently=False)
+        except (SMTPException, OSError):
+            logger.exception("Could not email notification to user %s", user.pk)
 
 
 def _user_has_position(user, shift):
@@ -145,9 +152,10 @@ def dashboard(request):
     positions = Position.objects.none()
     if user_profile and user_profile.company:
         positions = Position.objects.filter(company=user_profile.company)
+    manager_company = user_profile.company if is_manager else None
     if is_manager:
         if user_profile.company:
-            company_employees = User.objects.filter(profile__company=user_profile.company).order_by('username')
+            company_employees = User.objects.filter(profile__company=user_profile.company).select_related('profile').prefetch_related('profile__positions').order_by('username')
             company_pending_requests = ShiftRequest.objects.filter(
                 status='pending',
                 shift__company=user_profile.company
@@ -156,7 +164,7 @@ def dashboard(request):
                 company=user_profile.company
             ).select_related('from_user', 'to_user', 'performed_by')
         else:
-            company_employees = User.objects.all().order_by('username')
+            company_employees = User.objects.all().select_related('profile').prefetch_related('profile__positions').order_by('username')
             company_pending_requests = ShiftRequest.objects.filter(
                 status='pending'
             ).exclude(offered_by=request.user).select_related('shift', 'offered_by', 'accepted_by').order_by('-created_at')
@@ -210,6 +218,7 @@ def dashboard(request):
         'monthly_hours': round(monthly_hours, 1),
         'employee_hours': employee_hours,
         'company_shifts': company_shifts,
+        'manager_company': manager_company,
     })
 
 
@@ -229,14 +238,23 @@ def calendar_events(request):
     end_dt = _parse_iso_param(request.GET.get('end'))
 
     user_profile = _get_user_profile(request.user)
+    manager_calendar = bool(
+        user_profile
+        and user_profile.role == 'manager'
+        and request.GET.get('all') == '1'
+    )
     user_shifts_qs = Shift.objects.filter(user=request.user).order_by('start_time')
-    if user_profile and user_profile.role == 'manager' and request.GET.get('all') == '1':
-        user_shifts_qs = Shift.objects.all().order_by('start_time')
+    if manager_calendar:
+        user_shifts_qs = Shift.objects.select_related('user', 'position', 'company').order_by('start_time')
         if user_profile.company:
             user_shifts_qs = user_shifts_qs.filter(company=user_profile.company)
         employee_id = request.GET.get('employee')
         if employee_id:
-            user_shifts_qs = user_shifts_qs.filter(user_id=employee_id)
+            employee_exists = User.objects.filter(
+                id=employee_id,
+                profile__company=user_profile.company,
+            ).exists()
+            user_shifts_qs = user_shifts_qs.filter(user_id=employee_id) if employee_exists else user_shifts_qs.none()
     if start_dt and end_dt:
         user_shifts_qs = user_shifts_qs.filter(start_time__lt=end_dt, end_time__gt=start_dt)
 
@@ -266,29 +284,38 @@ def calendar_events(request):
         status_label = "Nabídnuto k výměně" if is_offered else "Přiřazená směna"
         start_iso, end_iso, date_str = _format_shift_times(shift)
         is_past = shift.end_time < now
+        owner_name = shift.user.get_full_name() or shift.user.username
+        shift_label = shift.note or (shift.position.name if shift.position else "Směna")
+        title = (
+            f"{owner_name}: {shift_label}"
+            if manager_calendar
+            else f"{shift.note if shift.note else 'Moje směna'}"
+        )
 
         events.append({
             'id': shift.id,
-            'title': f"{shift.note if shift.note else 'Moje směna'}",
+            'title': title,
             'start': start_iso,
             'end': end_iso,
             'color': '#f59e0b' if is_offered else '#2563eb',
             'textColor': '#ffffff',
             'extendedProps': {
                 'shiftId': shift.id,
-                'type': 'my_shift',
+                'type': 'manager_shift' if manager_calendar else 'my_shift',
                 'status': shift.status,
                 'statusLabel': status_label,
-                'owner': request.user.username,
-                'isOwner': True,
+                'owner': owner_name if manager_calendar else request.user.username,
+                'isOwner': not manager_calendar and shift.user_id == request.user.id,
+                'isManagerEditable': manager_calendar,
                 'note': shift.note or 'Bez poznámky',
+                'position': shift.position.name if shift.position else '',
                 'canOffer': shift.status == 'assigned' and not is_past,
                 'canCancelOffer': shift.status == 'offered' and not is_past,
                 'dateStr': date_str,
             }
         })
 
-    for shift in market_shifts_qs:
+    for shift in market_shifts_qs if not manager_calendar else []:
         is_req = shift.id in user_requested_shift_ids
         has_conflict = bool(_shift_request_error(request.user, shift))
         title_prefix = "Zažádáno" if is_req else "Volná"
@@ -317,6 +344,50 @@ def calendar_events(request):
         })
 
     return JsonResponse(events, safe=False)
+
+
+@login_required(login_url='login')
+@require_POST
+def move_calendar_shift(request, shift_id):
+    profile = _get_user_profile(request.user)
+    if not profile or profile.role != 'manager':
+        return JsonResponse({'error': 'Úpravy kalendáře jsou povoleny pouze manažerům.'}, status=403)
+
+    start_time = _parse_iso_param(request.POST.get('start'))
+    end_time = _parse_iso_param(request.POST.get('end'))
+    if not start_time or not end_time or end_time <= start_time:
+        return JsonResponse({'error': 'Neplatný čas směny.'}, status=400)
+
+    with transaction.atomic():
+        shifts = Shift.objects.select_for_update()
+        if profile.company:
+            shifts = shifts.filter(company=profile.company)
+        shift = get_object_or_404(shifts, id=shift_id)
+        error = None
+        if has_overlapping_shift(shift.user, start_time, end_time, exclude_shift_id=shift.id):
+            error = "Čas směny se překrývá s jinou směnou zaměstnance."
+        elif has_rest_violation(shift.user, start_time, end_time, exclude_shift_id=shift.id):
+            error = "Mezi směnami zaměstnance by nebyl dodržen minimální odpočinek."
+        elif has_weekly_limit_violation(shift.user, start_time, end_time, exclude_shift_id=shift.id):
+            error = "Zaměstnanec by překročil maximální týdenní dotaci."
+        elif not _user_has_position(shift.user, shift):
+            error = "Zaměstnanec nemá kvalifikaci pro tuto pozici."
+        if error:
+            return JsonResponse({'error': error}, status=400)
+
+        previous_owner = shift.user
+        if shift.status == 'offered':
+            pending = ShiftRequest.objects.filter(shift=shift, status='pending').select_related('accepted_by')
+            for shift_request in pending:
+                _notify(shift_request.accepted_by, "Nabídka směny změněna", "Manažer změnil čas směny; původní žádost byla zrušena.")
+            pending.update(status='rejected')
+        shift.start_time = start_time
+        shift.end_time = end_time
+        shift.save(update_fields=['start_time', 'end_time'])
+        _notify(shift.user, "Směna přesunuta", "Manažer změnil čas vaší směny.")
+        _log_shift_action(shift, 'edited', performed_by=request.user, from_user=previous_owner, to_user=previous_owner)
+
+    return JsonResponse({'ok': True})
 
 
 @login_required(login_url='login')
@@ -353,6 +424,9 @@ def offer_shift(request, shift_id):
         shift.status = 'offered'
         shift.save()
         _log_shift_action(shift, 'offered', performed_by=request.user, from_user=request.user)
+        company_employees = User.objects.filter(profile__company=shift.company, is_active=True).exclude(id=request.user.id)
+        for employee in company_employees:
+            _notify(employee, "Nová směna na burze", "Kolega nabídl směnu na burzu.")
     messages.success(request, "Směna byla nabídnuta na burzu k výměně.")
     return redirect('dashboard')
 
@@ -450,12 +524,12 @@ def approve_request(request, request_id):
             return redirect('dashboard')
 
         shift = get_object_or_404(Shift.objects.select_for_update(), id=shift_request.shift_id)
+        company = shift.company
         if shift.status not in ('offered', 'assigned') or shift.end_time < timezone.now():
             messages.error(request, "Směnu již nelze převést (není v nabídce nebo již proběhla).")
             return redirect('dashboard')
 
-        company = shift.company
-        if is_owner:
+        if is_owner and not (is_manager and company.manager_approval_required and shift_request.owner_approved):
             shift_request.owner_approved = True
             shift_request.owner_approved_at = timezone.now()
             shift_request.save(update_fields=['owner_approved', 'owner_approved_at'])
@@ -554,6 +628,7 @@ def create_shift(request):
     if form.is_valid():
         created_shift = form.save()
         _log_shift_action(created_shift, 'created', performed_by=request.user, to_user=created_shift.user)
+        _notify(created_shift.user, "Nová naplánovaná směna", "Manažer vám přiřadil novou směnu.")
         messages.success(request, f"Nová směna byla přiřazena zaměstnanci {created_shift.user.username}.")
     else:
         for error_list in form.errors.values():
@@ -579,27 +654,43 @@ def update_shift(request, shift_id):
                 start_time = timezone.make_aware(start_time, timezone.get_current_timezone())
             if timezone.is_naive(end_time):
                 end_time = timezone.make_aware(end_time, timezone.get_current_timezone())
-        except Exception:
+        except (TypeError, ValueError):
             start_time = end_time = None
         employee_id = request.POST.get('employee_id')
         target = get_object_or_404(User, id=employee_id)
         if end_time is None or start_time is None or end_time <= start_time:
             messages.error(request, "Neplatný časový rozsah směny.")
             return redirect('dashboard')
-        if target.profile.company_id != shift.company_id:
+        target_profile = _get_user_profile(target)
+        if not target_profile or not target_profile.is_active or not target.is_active or target_profile.company_id != shift.company_id:
             messages.error(request, "Zaměstnanec musí být z této provozovny.")
             return redirect('dashboard')
         if has_overlapping_shift(target, start_time, end_time, exclude_shift_id=shift.id):
             messages.error(request, "Nový čas se překrývá s jinou směnou zaměstnance.")
             return redirect('dashboard')
+        if has_rest_violation(target, start_time, end_time, exclude_shift_id=shift.id):
+            messages.error(request, "Mezi směnami zaměstnance by nebyl dodržen minimální odpočinek.")
+            return redirect('dashboard')
+        if has_weekly_limit_violation(target, start_time, end_time, exclude_shift_id=shift.id):
+            messages.error(request, "Zaměstnanec by překročil maximální týdenní dotaci.")
+            return redirect('dashboard')
         position_id = request.POST.get('position')
+        if position_id:
+            position = get_object_or_404(Position, id=position_id, company=shift.company)
+            if not target_profile.positions.filter(id=position.id).exists():
+                messages.error(request, "Zaměstnanec nemá kvalifikaci pro vybranou pozici.")
+                return redirect('dashboard')
+        previous_owner = shift.user
         shift.start_time = start_time
         shift.end_time = end_time
         shift.user = target
         shift.note = (request.POST.get('note') or '').strip()
         shift.position_id = position_id or None
         shift.save()
-        _log_shift_action(shift, 'created', performed_by=request.user, from_user=None, to_user=target)
+        _notify(target, "Směna upravena", "Manažer upravil vaši naplánovanou směnu.")
+        if previous_owner != target:
+            _notify(previous_owner, "Směna přeřazena", "Manažer přeřadil vaši směnu jinému zaměstnanci.")
+        _log_shift_action(shift, 'edited', performed_by=request.user, from_user=previous_owner, to_user=target)
         messages.success(request, "Směna byla upravena.")
         return redirect('dashboard')
 
@@ -612,6 +703,7 @@ def delete_shift(request, shift_id):
         if not profile or profile.role != 'manager' or (profile.company and shift.company_id != profile.company_id):
             messages.error(request, "Nemáte oprávnění smazat tuto směnu.")
             return redirect('dashboard')
+        _notify(shift.user, "Směna zrušena", "Manažer odstranil vaši naplánovanou směnu.")
         shift.delete()
         messages.success(request, "Směna byla smazána.")
         return redirect('dashboard')
@@ -647,13 +739,20 @@ def password_reset(request):
         if request.method == 'POST':
             form = PasswordResetForm(request.POST)
             if form.is_valid():
-                form.save(
-                    request=request,
-                    use_https=request.is_secure(),
-                    email_template_name='registration/password_reset_email.html',
-                )
-                messages.success(request, "Pokyny k obnovení hesla byly odeslány na e-mail.")
-                return redirect('login')
+                try:
+                    form.save(
+                        request=request,
+                        use_https=request.is_secure(),
+                        email_template_name='core/registration/password_reset_email.txt',
+                        html_email_template_name='core/registration/password_reset_email.html',
+                        subject_template_name='core/registration/password_reset_subject.txt',
+                    )
+                except (SMTPException, OSError):
+                    logger.exception("Could not send password reset email")
+                    messages.error(request, "E-mail s odkazem se nepodařilo odeslat. Zkuste to později.")
+                else:
+                    messages.success(request, "Pokyny k obnovení hesla byly odeslány na e-mail.")
+                    return redirect('login')
         else:
             form = PasswordResetForm()
         return render(request, 'core/password.html', {'form': form, 'mode': 'reset'})
@@ -668,6 +767,9 @@ def manage_employee(request, user_id):
         manager_profile.company and target_profile.company_id != manager_profile.company_id
     ):
         messages.error(request, "Nemáte oprávnění spravovat tohoto zaměstnance.")
+        return redirect('dashboard')
+    if target_profile.role != 'employee' or (target == request.user and request.POST.get('is_active') != '1'):
+        messages.error(request, "Tento účet nelze upravit jako zaměstnanecký účet.")
         return redirect('dashboard')
     target_profile.is_active = request.POST.get('is_active') == '1'
     target_profile.save(update_fields=['is_active'])
@@ -688,19 +790,100 @@ def create_employee(request):
         return redirect('dashboard')
     username = (request.POST.get('username') or '').strip()
     email = (request.POST.get('email') or '').strip()
-    password = request.POST.get('password') or User.objects.make_random_password()
     first_name = (request.POST.get('first_name') or '').strip()
     last_name = (request.POST.get('last_name') or '').strip()
-    if not username:
-        messages.error(request, "Vyplňte uživatelské jméno.")
+    if not username or not email:
+        messages.error(request, "Vyplňte uživatelské jméno i e-mail pro zaslání pozvánky.")
+        return redirect('dashboard')
+    try:
+        validate_email(email)
+    except ValidationError:
+        messages.error(request, "Zadaný e-mail nemá platný formát.")
         return redirect('dashboard')
     if User.objects.filter(username=username).exists():
         messages.error(request, "Uživatelské jméno již existuje.")
         return redirect('dashboard')
-    user = User.objects.create_user(username=username, email=email, password=password, first_name=first_name, last_name=last_name)
+    user = User.objects.create_user(
+        username=username,
+        email=email,
+        password=get_random_string(50),
+        first_name=first_name,
+        last_name=last_name,
+    )
     Profile.objects.create(user=user, company=manager_profile.company, role='employee')
-    _notify(user, "Účet vytvořen", "Pro vás byl vytvořen účet do systému směn.")
-    messages.success(request, f"Zaměstnanec {username} byl vytvořen.")
+    reset_form = PasswordResetForm({'email': email})
+    if reset_form.is_valid():
+        try:
+            reset_form.save(
+                request=request,
+                use_https=request.is_secure(),
+                email_template_name='core/registration/password_reset_email.txt',
+                html_email_template_name='core/registration/password_reset_email.html',
+                subject_template_name='core/registration/password_reset_subject.txt',
+            )
+        except (SMTPException, OSError):
+            logger.exception("Could not send account invitation to user %s", user.pk)
+            messages.error(request, "Účet byl vytvořen, ale pozvánku se nepodařilo odeslat. Zkontrolujte nastavení e-mailu a odešlete reset hesla znovu.")
+            return redirect('dashboard')
+    else:
+        user.delete()
+        messages.error(request, "Pozvánku nelze vytvořit pro zadaný účet.")
+        return redirect('dashboard')
+    messages.success(request, f"Účet zaměstnance {username} byl vytvořen a pozvánka odeslána.")
+    return redirect('dashboard')
+
+
+@login_required(login_url='login')
+@require_POST
+def create_position(request):
+    profile = _get_user_profile(request.user)
+    name = (request.POST.get('name') or '').strip()
+    if not profile or profile.role != 'manager' or not profile.company:
+        messages.error(request, "Pozice může spravovat pouze manažer přiřazený k provozovně.")
+        return redirect('dashboard')
+    if not name:
+        messages.error(request, "Zadejte název pozice.")
+    else:
+        position, created = Position.objects.get_or_create(company=profile.company, name=name)
+        messages.success(request, "Pozice byla přidána." if created else "Tato pozice již existuje.")
+    return redirect('dashboard')
+
+
+@login_required(login_url='login')
+@require_POST
+def delete_position(request, position_id):
+    profile = _get_user_profile(request.user)
+    if not profile or profile.role != 'manager' or not profile.company:
+        messages.error(request, "Pozice může spravovat pouze manažer přiřazený k provozovně.")
+        return redirect('dashboard')
+    position = get_object_or_404(Position, id=position_id, company=profile.company)
+    position.delete()
+    messages.success(request, "Pozice byla odstraněna.")
+    return redirect('dashboard')
+
+
+@login_required(login_url='login')
+@require_POST
+def update_company_settings(request):
+    profile = _get_user_profile(request.user)
+    if not profile or profile.role != 'manager' or not profile.company:
+        messages.error(request, "Nastavení provozovny může měnit pouze její manažer.")
+        return redirect('dashboard')
+    try:
+        min_rest = int(request.POST.get('minimum_rest_hours', ''))
+        max_weekly = int(request.POST.get('maximum_weekly_hours', ''))
+    except (TypeError, ValueError):
+        messages.error(request, "Limity musí být zadané jako celá čísla.")
+        return redirect('dashboard')
+    if not 0 <= min_rest <= 24 or not 1 <= max_weekly <= 168:
+        messages.error(request, "Odpočinek musí být 0–24 hodin a týdenní limit 1–168 hodin.")
+        return redirect('dashboard')
+    company = profile.company
+    company.manager_approval_required = request.POST.get('manager_approval_required') == 'on'
+    company.minimum_rest_hours = min_rest
+    company.maximum_weekly_hours = max_weekly
+    company.save(update_fields=['manager_approval_required', 'minimum_rest_hours', 'maximum_weekly_hours'])
+    messages.success(request, "Nastavení provozovny bylo uloženo.")
     return redirect('dashboard')
 
 

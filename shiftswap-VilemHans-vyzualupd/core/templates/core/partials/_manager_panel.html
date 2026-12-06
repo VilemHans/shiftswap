@@ -24,7 +24,9 @@
             <select id="managerEmployee" name="employee_id" required
                     class="w-full px-3 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
                 {% for emp in company_employees %}
+                    {% if emp.is_active %}
                     <option value="{{ emp.id }}">{{ emp.username }}</option>
+                    {% endif %}
                 {% endfor %}
             </select>
         </div>
@@ -57,6 +59,42 @@
             </button>
         </div>
     </form>
+
+    {% if manager_company %}
+    <div class="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 grid lg:grid-cols-2 gap-5">
+        <div>
+            <h3 class="text-xs font-semibold mb-2">Pracovní pozice</h3>
+            <form method="post" action="{% url 'create_position' %}" class="flex gap-2 mb-3">
+                {% csrf_token %}
+                <input name="name" required maxlength="100" placeholder="Název pozice" class="flex-1 px-2 py-1.5 border rounded text-xs dark:bg-slate-800">
+                <button class="px-3 py-1.5 rounded bg-indigo-600 text-white text-xs">Přidat pozici</button>
+            </form>
+            <div class="flex flex-wrap gap-2">
+                {% for position in positions %}
+                <form method="post" action="{% url 'delete_position' position.id %}" class="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 text-xs">
+                    {% csrf_token %}<span>{{ position.name }}</span><button aria-label="Odstranit pozici {{ position.name }}" class="text-rose-600">×</button>
+                </form>
+                {% empty %}<span class="text-xs text-slate-500">Zatím nejsou vytvořené žádné pozice.</span>
+                {% endfor %}
+            </div>
+        </div>
+        <form method="post" action="{% url 'update_company_settings' %}" class="space-y-2 text-xs">
+            {% csrf_token %}
+            <h3 class="font-semibold">Pravidla provozovny</h3>
+            <label class="flex items-center gap-2">
+                <input type="checkbox" name="manager_approval_required" {% if manager_company.manager_approval_required %}checked{% endif %}>
+                Výměny musí finálně schválit manažer
+            </label>
+            <label class="flex items-center gap-2">Minimální odpočinek
+                <input type="number" name="minimum_rest_hours" min="0" max="24" required value="{{ manager_company.minimum_rest_hours }}" class="w-20 px-2 py-1 border rounded dark:bg-slate-800"> hodin
+            </label>
+            <label class="flex items-center gap-2">Maximální týdenní dotace
+                <input type="number" name="maximum_weekly_hours" min="1" max="168" required value="{{ manager_company.maximum_weekly_hours }}" class="w-20 px-2 py-1 border rounded dark:bg-slate-800"> hodin
+            </label>
+            <button class="px-3 py-1.5 rounded bg-slate-900 text-white">Uložit pravidla</button>
+        </form>
+    </div>
+    {% endif %}
 
     {% if company_pending_requests %}
     <div class="p-4 sm:p-5">
@@ -95,14 +133,18 @@
         <strong class="text-xs">Správa a přesun směn</strong>
         <div class="mt-2 space-y-2">
             {% for shift in company_shifts %}
-            <form method="post" action="{% url 'update_shift' shift.id %}" class="grid md:grid-cols-6 gap-2 text-xs">
+            <form method="post" action="{% url 'update_shift' shift.id %}" class="grid md:grid-cols-7 gap-2 text-xs">
                 {% csrf_token %}
                 <select name="employee_id" class="px-2 py-1 border rounded dark:bg-slate-800">
-                    {% for emp in company_employees %}<option value="{{ emp.id }}" {% if emp.id == shift.user_id %}selected{% endif %}>{{ emp.get_full_name|default:emp.username }}</option>{% endfor %}
+                    {% for emp in company_employees %}{% if emp.is_active %}<option value="{{ emp.id }}" {% if emp.id == shift.user_id %}selected{% endif %}>{{ emp.get_full_name|default:emp.username }}</option>{% endif %}{% endfor %}
                 </select>
                 <input type="datetime-local" name="start_time" value="{{ shift.start_time|date:'Y-m-d\TH:i' }}" class="px-2 py-1 border rounded dark:bg-slate-800">
                 <input type="datetime-local" name="end_time" value="{{ shift.end_time|date:'Y-m-d\TH:i' }}" class="px-2 py-1 border rounded dark:bg-slate-800">
                 <input name="note" value="{{ shift.note }}" class="px-2 py-1 border rounded dark:bg-slate-800">
+                <select name="position" class="px-2 py-1 border rounded dark:bg-slate-800">
+                    <option value="">Bez pozice</option>
+                    {% for position in positions %}<option value="{{ position.id }}" {% if position.id == shift.position_id %}selected{% endif %}>{{ position.name }}</option>{% endfor %}
+                </select>
                 <button class="px-2 py-1 rounded bg-indigo-600 text-white">Uložit</button>
             </form>
             <form method="post" action="{% url 'delete_shift' shift.id %}" class="inline" data-confirm="Smazat tuto směnu?">{% csrf_token %}<button class="text-[11px] text-rose-600">Smazat</button></form>
@@ -114,12 +156,12 @@
     <div class="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800 grid md:grid-cols-2 gap-4">
         <form method="post" action="{% url 'create_employee' %}" class="grid grid-cols-2 gap-2 text-xs">
             {% csrf_token %}
-            <strong class="col-span-2">Nový zaměstnanec</strong>
+            <strong class="col-span-2">Pozvat zaměstnance e-mailem</strong>
             <input name="username" required placeholder="Uživatelské jméno" class="px-2 py-1.5 border rounded dark:bg-slate-800">
             <input name="email" type="email" placeholder="E-mail" class="px-2 py-1.5 border rounded dark:bg-slate-800">
             <input name="first_name" placeholder="Jméno" class="px-2 py-1.5 border rounded dark:bg-slate-800">
             <input name="last_name" placeholder="Příjmení" class="px-2 py-1.5 border rounded dark:bg-slate-800">
-            <button class="col-span-2 px-3 py-1.5 rounded bg-slate-900 text-white">Vytvořit zaměstnance</button>
+            <button class="col-span-2 px-3 py-1.5 rounded bg-slate-900 text-white">Vytvořit účet a odeslat pozvánku</button>
         </form>
         <div class="text-xs">
             <strong>Odpracované hodiny tento měsíc</strong>
@@ -133,6 +175,31 @@
             </div>
         </div>
     </div>
+
+    {% if manager_company %}
+    <div class="px-4 sm:px-5 pb-4 space-y-2">
+        <h3 class="text-xs font-semibold">Účty a kvalifikace zaměstnanců</h3>
+        {% for emp in company_employees %}
+        {% if emp.profile.role == 'employee' %}
+        <form method="post" action="{% url 'manage_employee' emp.id %}" class="grid md:grid-cols-[1fr_auto_2fr_auto] items-center gap-2 border-b border-slate-100 dark:border-slate-800 py-2 text-xs">
+            {% csrf_token %}
+            <span>{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp.username }}{% endif %}</span>
+            <label class="flex items-center gap-1">
+                <input type="hidden" name="is_active" value="0">
+                <input type="checkbox" name="is_active" value="1" {% if emp.is_active %}checked{% endif %}>
+                Aktivní
+            </label>
+            <select name="positions" multiple aria-label="Kvalifikované pozice pro {{ emp.username }}" class="px-2 py-1 border rounded dark:bg-slate-800">
+                {% for position in positions %}
+                <option value="{{ position.id }}" {% if position in emp.profile.positions.all %}selected{% endif %}>{{ position.name }}</option>
+                {% endfor %}
+            </select>
+            <button class="px-3 py-1 rounded bg-indigo-600 text-white">Uložit</button>
+        </form>
+        {% endif %}
+        {% endfor %}
+    </div>
+    {% endif %}
 
     <div class="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800">
         <div class="flex items-center justify-between mb-3">

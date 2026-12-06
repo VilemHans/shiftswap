@@ -1,8 +1,10 @@
 from django.test import TestCase, Client
 from django.contrib.auth.models import User
 from django.utils import timezone
+from django.test import override_settings
 from datetime import timedelta
-from core.models import Company, Profile, Shift, ShiftRequest, ShiftSwapLog
+from urllib.parse import urlparse
+from core.models import Company, Position, Profile, Shift, ShiftRequest, ShiftSwapLog
 
 
 class DashboardNavigationTests(TestCase):
@@ -434,3 +436,93 @@ class DashboardNavigationTests(TestCase):
 
         resp_p2 = self.client.get('/?shifts_page=2')
         self.assertEqual(len(resp_p2.context['shifts']), 3)
+
+    def test_manager_calendar_filters_employees_and_moves_shift(self):
+        Profile.objects.create(user=self.user1, company=self.company, role='employee')
+        Profile.objects.create(user=self.user2, company=self.company, role='employee')
+        manager = User.objects.create_user(username="manager", password="password123")
+        Profile.objects.create(user=manager, company=self.company, role='manager')
+        self.client.force_login(manager)
+
+        response = self.client.get('/api/calendar-events/', {'all': '1'})
+        event_ids = [event['id'] for event in response.json()]
+        self.assertIn(self.shift1.id, event_ids)
+        self.assertIn(self.shift2.id, event_ids)
+
+        response = self.client.get('/api/calendar-events/', {'all': '1', 'employee': self.user1.id})
+        self.assertEqual([event['id'] for event in response.json()], [self.shift1.id])
+
+        new_start = timezone.localtime(timezone.now() + timedelta(days=4)).replace(
+            hour=9, minute=0, second=0, microsecond=0
+        )
+        new_end = new_start + timedelta(hours=8)
+        response = self.client.post(f'/api/calendar-events/{self.shift1.id}/move/', {
+            'start': new_start.isoformat(),
+            'end': new_end.isoformat(),
+        })
+        self.assertEqual(response.status_code, 200)
+        self.shift1.refresh_from_db()
+        self.assertEqual(timezone.localtime(self.shift1.start_time), new_start)
+        self.assertTrue(ShiftSwapLog.objects.filter(shift=self.shift1, action='edited').exists())
+
+    def test_calendar_move_requires_manager(self):
+        self.client.force_login(self.user1)
+        response = self.client.post(f'/api/calendar-events/{self.shift1.id}/move/', {
+            'start': (self.shift1.start_time + timedelta(days=3)).isoformat(),
+            'end': (self.shift1.end_time + timedelta(days=3)).isoformat(),
+        })
+        self.assertEqual(response.status_code, 403)
+
+    def test_manager_can_configure_positions_and_company_limits(self):
+        Profile.objects.create(user=self.user1, company=self.company, role='manager')
+        Profile.objects.create(user=self.user2, company=self.company, role='employee')
+        self.client.force_login(self.user1)
+
+        self.client.post('/position/create/', {'name': 'Pokladna'})
+        position = Position.objects.get(company=self.company, name='Pokladna')
+        self.client.post(f'/employee/{self.user2.id}/manage/', {
+            'is_active': '1',
+            'positions': [str(position.id)],
+        })
+        self.user2.profile.refresh_from_db()
+        self.assertTrue(self.user2.profile.positions.filter(id=position.id).exists())
+
+        self.client.post('/company/settings/', {
+            'minimum_rest_hours': '10',
+            'maximum_weekly_hours': '38',
+            'manager_approval_required': 'on',
+        })
+        self.company.refresh_from_db()
+        self.assertEqual(self.company.minimum_rest_hours, 10)
+        self.assertEqual(self.company.maximum_weekly_hours, 38)
+        self.assertTrue(self.company.manager_approval_required)
+
+    @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+    def test_manager_invites_employee_with_password_setup_link(self):
+        Profile.objects.create(user=self.user1, company=self.company, role='manager')
+        self.client.force_login(self.user1)
+        response = self.client.post('/employee/create/', {
+            'username': 'invitee',
+            'email': 'invitee@example.com',
+            'first_name': 'Eva',
+        })
+        self.assertEqual(response.status_code, 302)
+        invitee = User.objects.get(username='invitee')
+        self.assertTrue(invitee.has_usable_password())
+        self.assertEqual(invitee.profile.company, self.company)
+        from django.core import mail
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('/password-reset-confirm/', mail.outbox[0].body)
+        self.assertIn('Nastavit heslo', mail.outbox[0].alternatives[0][0])
+        reset_url = next(line for line in mail.outbox[0].body.splitlines() if line.startswith('http'))
+        reset_path = urlparse(reset_url).path
+        response = self.client.get(reset_path, follow=True)
+        self.assertContains(response, 'Nastavit nové heslo')
+        reset_path = response.request['PATH_INFO']
+        response = self.client.post(reset_path, {
+            'new_password1': 'ComplexStrongPassphrase#742',
+            'new_password2': 'ComplexStrongPassphrase#742',
+        })
+        self.assertEqual(response.status_code, 302)
+        invitee.refresh_from_db()
+        self.assertTrue(invitee.check_password('ComplexStrongPassphrase#742'))

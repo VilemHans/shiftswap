@@ -90,11 +90,16 @@ class ShiftCreateForm(forms.ModelForm):
 
         if manager_profile and manager_profile.company:
             self.fields['employee_id'].queryset = User.objects.filter(
-                profile__company=manager_profile.company
+                profile__company=manager_profile.company,
+                profile__is_active=True,
+                is_active=True,
             ).order_by('username')
             self.fields['position'].queryset = Position.objects.filter(company=manager_profile.company)
         else:
-            self.fields['employee_id'].queryset = User.objects.all().order_by('username')
+            self.fields['employee_id'].queryset = User.objects.filter(
+                profile__is_active=True,
+                is_active=True,
+            ).order_by('username')
             self.fields['position'].queryset = Position.objects.all()
 
         dt_formats = ['%Y-%m-%dT%H:%M', '%Y-%m-%dT%H:%M:%S', '%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M']
@@ -128,6 +133,13 @@ class ShiftCreateForm(forms.ModelForm):
         company = manager_company or (target_profile.company if target_profile else None) or Company.objects.first()
         if not company:
             raise ValidationError("Není definována žádná provozovna pro přiřazení směny.")
+        if not target_profile or not target_profile.is_active or not target_user.is_active:
+            raise ValidationError(f"Zaměstnanec {target_user.username} má deaktivovaný účet.")
+        position = cleaned_data.get('position')
+        if position and position.company_id != company.id:
+            raise ValidationError("Vybraná pozice nepatří do této provozovny.")
+        if position and (not target_profile or not target_profile.positions.filter(id=position.id).exists()):
+            raise ValidationError(f"Zaměstnanec {target_user.username} nemá kvalifikaci pro tuto pozici.")
 
         self.cleaned_company = company
         return cleaned_data
