@@ -68,12 +68,16 @@ class DashboardNavigationTests(TestCase):
 
     def test_offer_and_cancel_shift(self):
         self.client.force_login(self.user1)
-        response = self.client.get(f'/offer/{self.shift1.id}/')
+        # GET must not mutate state
+        get_response = self.client.get(f'/offer/{self.shift1.id}/')
+        self.assertEqual(get_response.status_code, 405)
+
+        response = self.client.post(f'/offer/{self.shift1.id}/')
         self.assertEqual(response.status_code, 302)
         self.shift1.refresh_from_db()
         self.assertEqual(self.shift1.status, 'offered')
 
-        response = self.client.get(f'/cancel-offer/{self.shift1.id}/')
+        response = self.client.post(f'/cancel-offer/{self.shift1.id}/')
         self.assertEqual(response.status_code, 302)
         self.shift1.refresh_from_db()
         self.assertEqual(self.shift1.status, 'assigned')
@@ -86,7 +90,7 @@ class DashboardNavigationTests(TestCase):
         self.assertNotContains(response, 'Zažádáno o směnu')
 
         # user1 requests shift2
-        response = self.client.get(f'/request/{self.shift2.id}/')
+        response = self.client.post(f'/request/{self.shift2.id}/')
         self.assertEqual(response.status_code, 302)
 
         # Dashboard now marks it as requested
@@ -96,7 +100,7 @@ class DashboardNavigationTests(TestCase):
         self.assertContains(response, 'Zrušit žádost')
 
         # user1 cancels their request
-        response = self.client.get(f'/cancel-request/{self.shift2.id}/')
+        response = self.client.post(f'/cancel-request/{self.shift2.id}/')
         self.assertEqual(response.status_code, 302)
 
         # Dashboard shows it is available again
@@ -114,7 +118,7 @@ class DashboardNavigationTests(TestCase):
             status='pending'
         )
         self.client.force_login(self.user1)
-        response = self.client.get(f'/reject/{req.id}/')
+        response = self.client.post(f'/reject/{req.id}/')
         self.assertEqual(response.status_code, 302)
 
         req.refresh_from_db()
@@ -143,7 +147,7 @@ class DashboardNavigationTests(TestCase):
         self.assertNotContains(response, "Směna v jiné firmě")
 
         # Direct request across companies must be blocked
-        self.client.get(f'/request/{other_shift.id}/')
+        self.client.post(f'/request/{other_shift.id}/')
         self.assertFalse(ShiftRequest.objects.filter(shift=other_shift, accepted_by=self.user1).exists())
 
     def test_shift_overlap_prevention(self):
@@ -160,7 +164,7 @@ class DashboardNavigationTests(TestCase):
         response = self.client.get('/')
         self.assertContains(response, "Časová kolize")
 
-        self.client.get(f'/request/{overlapping_shift.id}/')
+        self.client.post(f'/request/{overlapping_shift.id}/')
         self.assertFalse(ShiftRequest.objects.filter(shift=overlapping_shift, accepted_by=self.user1).exists())
 
     def test_manager_create_shift(self):
@@ -211,15 +215,15 @@ class DashboardNavigationTests(TestCase):
         Profile.objects.create(user=manager, company=self.company, role='manager')
 
         self.client.force_login(self.user1)
-        self.client.get(f'/offer/{self.shift1.id}/')
+        self.client.post(f'/offer/{self.shift1.id}/')
         self.assertTrue(ShiftSwapLog.objects.filter(action='offered', from_user=self.user1).exists())
 
         self.client.force_login(self.user2)
-        self.client.get(f'/request/{self.shift1.id}/')
+        self.client.post(f'/request/{self.shift1.id}/')
         req = ShiftRequest.objects.get(shift=self.shift1, accepted_by=self.user2, status='pending')
 
         self.client.force_login(self.user1)
-        self.client.get(f'/approve/{req.id}/')
+        self.client.post(f'/approve/{req.id}/')
         log = ShiftSwapLog.objects.filter(action='approved', from_user=self.user1, to_user=self.user2).first()
         self.assertIsNotNone(log)
         self.assertEqual(log.performed_by, self.user1)
@@ -228,3 +232,47 @@ class DashboardNavigationTests(TestCase):
         response = self.client.get('/')
         self.assertContains(response, 'Výměna schválena')
         self.assertContains(response, 'jan → petr')
+
+    def test_past_shifts_excluded_from_dashboard_and_actions(self):
+        now = timezone.now()
+        past_my_shift = Shift.objects.create(
+            user=self.user1,
+            company=self.company,
+            start_time=now - timedelta(days=2, hours=8),
+            end_time=now - timedelta(days=2),
+            note="Minulá vlastní směna",
+            status="assigned",
+        )
+        past_market_shift = Shift.objects.create(
+            user=self.user2,
+            company=self.company,
+            start_time=now - timedelta(days=1, hours=8),
+            end_time=now - timedelta(days=1),
+            note="Minulá směna na burze",
+            status="offered",
+        )
+
+        self.client.force_login(self.user1)
+        response = self.client.get('/')
+        self.assertNotContains(response, "Minulá vlastní směna")
+        self.assertNotContains(response, "Minulá směna na burze")
+
+        self.client.post(f'/offer/{past_my_shift.id}/')
+        past_my_shift.refresh_from_db()
+        self.assertEqual(past_my_shift.status, 'assigned')
+
+        self.client.post(f'/request/{past_market_shift.id}/')
+        self.assertFalse(ShiftRequest.objects.filter(shift=past_market_shift, accepted_by=self.user1).exists())
+
+    def test_mutating_endpoints_reject_get_requests(self):
+        self.client.force_login(self.user1)
+        for url in [
+            f'/offer/{self.shift1.id}/',
+            f'/cancel-offer/{self.shift1.id}/',
+            f'/request/{self.shift2.id}/',
+            f'/cancel-request/{self.shift2.id}/',
+            '/create-shift/',
+            '/logout/',
+        ]:
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 405, f"GET {url} should return 405")

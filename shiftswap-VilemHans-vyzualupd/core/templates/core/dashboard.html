@@ -380,14 +380,17 @@
                     </div>
                 </div>
 
-                <!-- Logout Link -->
-                <a href="{% url 'logout' %}" 
-                   class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-transparent hover:border-rose-200 dark:hover:border-rose-900 transition">
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path>
-                    </svg>
-                    <span class="hidden sm:inline">Odhlásit</span>
-                </a>
+                <!-- Logout Form -->
+                <form method="post" action="{% url 'logout' %}" class="inline">
+                    {% csrf_token %}
+                    <button type="submit"
+                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-transparent hover:border-rose-200 dark:hover:border-rose-900 transition">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path>
+                        </svg>
+                        <span class="hidden sm:inline">Odhlásit</span>
+                    </button>
+                </form>
             </div>
 
         </div>
@@ -542,7 +545,10 @@
                 <span class="px-1 py-0.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-[10px] font-mono text-slate-600 dark:text-slate-400 ml-1">ESC</span>
                 <span>Zavřít</span>
             </div>
-            <a href="{% url 'logout' %}" class="text-rose-600 dark:text-rose-400 hover:underline font-medium">Odhlásit se</a>
+            <form method="post" action="{% url 'logout' %}" class="inline">
+                {% csrf_token %}
+                <button type="submit" class="text-rose-600 dark:text-rose-400 hover:underline font-medium">Odhlásit se</button>
+            </form>
         </div>
     </aside>
 
@@ -613,23 +619,29 @@
                                     {% endif %}
                                 </div>
                                 <div class="flex items-center gap-2">
-                                    <a href="{% url 'approve_request' req.id %}"
-                                       onclick="return confirm('Opravdu chcete tuto směnu oficiálně předat kolegovi {{ req.accepted_by.username }}?');"
-                                       class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs transition shadow-2xs">
-                                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                                            <polyline points="20 6 9 17 4 12"></polyline>
-                                        </svg>
-                                        <span>Předat směnu tomuto kolegovi</span>
-                                    </a>
-                                    <a href="{% url 'reject_request' req.id %}"
-                                       onclick="return confirm('Opravdu chcete zamítnout žádost uživatele {{ req.accepted_by.username }}?');"
-                                       class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-700 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 hover:border-rose-200 font-medium text-xs transition shadow-2xs">
-                                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                                            <line x1="18" y1="6" x2="6" y2="18"></line>
-                                            <line x1="6" y1="6" x2="18" y2="18"></line>
-                                        </svg>
-                                        <span>Zamítnout</span>
-                                    </a>
+                                    <form method="post" action="{% url 'approve_request' req.id %}" class="inline"
+                                          onsubmit="return confirm('Opravdu chcete tuto směnu oficiálně předat kolegovi {{ req.accepted_by.username|escapejs }}?');">
+                                        {% csrf_token %}
+                                        <button type="submit"
+                                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs transition shadow-2xs">
+                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                                <polyline points="20 6 9 17 4 12"></polyline>
+                                            </svg>
+                                            <span>Předat směnu tomuto kolegovi</span>
+                                        </button>
+                                    </form>
+                                    <form method="post" action="{% url 'reject_request' req.id %}" class="inline"
+                                          onsubmit="return confirm('Opravdu chcete zamítnout žádost uživatele {{ req.accepted_by.username|escapejs }}?');">
+                                        {% csrf_token %}
+                                        <button type="submit"
+                                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-700 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 hover:border-rose-200 font-medium text-xs transition shadow-2xs">
+                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                                <line x1="18" y1="6" x2="6" y2="18"></line>
+                                                <line x1="6" y1="6" x2="18" y2="18"></line>
+                                            </svg>
+                                            <span>Zamítnout</span>
+                                        </button>
+                                    </form>
                                 </div>
                             </div>
                         {% endfor %}
@@ -720,23 +732,29 @@
                                 <!-- Actions -->
                                 <div class="flex items-center gap-2 self-end sm:self-auto">
                                     {% if shift.status == 'assigned' %}
-                                        <a href="{% url 'offer_shift' shift.id %}" 
-                                           onclick="return confirm('Opravdu chcete tuto směnu nabídnout k výměně?');"
-                                           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white border border-slate-300 dark:border-slate-700 text-xs font-medium transition shadow-2xs">
-                                            <svg class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                                                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path>
-                                            </svg>
-                                            <span>Nabídnout k výměně</span>
-                                        </a>
+                                        <form method="post" action="{% url 'offer_shift' shift.id %}" class="inline"
+                                              onsubmit="return confirm('Opravdu chcete tuto směnu nabídnout k výměně?');">
+                                            {% csrf_token %}
+                                            <button type="submit"
+                                                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white border border-slate-300 dark:border-slate-700 text-xs font-medium transition shadow-2xs">
+                                                <svg class="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path>
+                                                </svg>
+                                                <span>Nabídnout k výměně</span>
+                                            </button>
+                                        </form>
                                     {% elif shift.status == 'offered' %}
-                                        <a href="{% url 'cancel_offer' shift.id %}" 
-                                           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 hover:border-rose-200 text-xs font-medium transition shadow-2xs">
-                                            <svg class="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                                                <line x1="18" y1="6" x2="6" y2="18"></line>
-                                                <line x1="6" y1="6" x2="18" y2="18"></line>
-                                            </svg>
-                                            <span>Vzít zpět</span>
-                                        </a>
+                                        <form method="post" action="{% url 'cancel_offer' shift.id %}" class="inline">
+                                            {% csrf_token %}
+                                            <button type="submit"
+                                                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 hover:border-rose-200 text-xs font-medium transition shadow-2xs">
+                                                <svg class="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                                                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                                                </svg>
+                                                <span>Vzít zpět</span>
+                                            </button>
+                                        </form>
                                     {% endif %}
                                 </div>
 
@@ -833,15 +851,18 @@
                                             </svg>
                                             <span>Žádost odeslána</span>
                                         </span>
-                                        <a href="{% url 'cancel_request' shift.id %}"
-                                           onclick="return confirm('Opravdu chcete zrušit svou žádost o tuto směnu?');"
-                                           class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 hover:border-rose-200 text-xs font-medium transition shadow-2xs">
-                                            <svg class="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                                                <line x1="18" y1="6" x2="6" y2="18"></line>
-                                                <line x1="6" y1="6" x2="18" y2="18"></line>
-                                            </svg>
-                                            <span>Zrušit žádost</span>
-                                        </a>
+                                        <form method="post" action="{% url 'cancel_request' shift.id %}" class="inline"
+                                              onsubmit="return confirm('Opravdu chcete zrušit svou žádost o tuto směnu?');">
+                                            {% csrf_token %}
+                                            <button type="submit"
+                                                    class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 hover:border-rose-200 text-xs font-medium transition shadow-2xs">
+                                                <svg class="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                                                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                                                </svg>
+                                                <span>Zrušit žádost</span>
+                                            </button>
+                                        </form>
                                     {% elif shift.has_conflict %}
                                         <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-700 text-xs font-medium cursor-not-allowed" title="Tato směna se časově překrývá s vaší stávající směnou">
                                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -851,14 +872,17 @@
                                             <span>Časová kolize</span>
                                         </span>
                                     {% else %}
-                                        <a href="{% url 'request_shift' shift.id %}" 
-                                           onclick="return confirm('Opravdu chcete požádat o tuto směnu?');"
-                                           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs">
-                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"></path>
-                                            </svg>
-                                            <span>Mám zájem o směnu</span>
-                                        </a>
+                                        <form method="post" action="{% url 'request_shift' shift.id %}" class="inline"
+                                              onsubmit="return confirm('Opravdu chcete požádat o tuto směnu?');">
+                                            {% csrf_token %}
+                                            <button type="submit"
+                                                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs">
+                                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                                                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"></path>
+                                                </svg>
+                                                <span>Mám zájem o směnu</span>
+                                            </button>
+                                        </form>
                                     {% endif %}
                                 </div>
 
@@ -1039,12 +1063,16 @@
                                 <span class="text-slate-600 dark:text-slate-300 ml-1">({{ req.shift.start_time|date:"d.m.Y H:i" }} – {{ req.shift.end_time|date:"H:i" }})</span>
                             </div>
                             <div class="flex items-center gap-2">
-                                <a href="{% url 'approve_request' req.id %}"
-                                   onclick="return confirm('Schválit výměnu směny pro {{ req.accepted_by.username }}?');"
-                                   class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-medium transition">Schválit</a>
-                                <a href="{% url 'reject_request' req.id %}"
-                                   onclick="return confirm('Zamítnout žádost uživatele {{ req.accepted_by.username }}?');"
-                                   class="px-2.5 py-1 rounded bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-700 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 font-medium transition">Zamítnout</a>
+                                <form method="post" action="{% url 'approve_request' req.id %}" class="inline"
+                                      onsubmit="return confirm('Schválit výměnu směny pro {{ req.accepted_by.username|escapejs }}?');">
+                                    {% csrf_token %}
+                                    <button type="submit" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-medium transition">Schválit</button>
+                                </form>
+                                <form method="post" action="{% url 'reject_request' req.id %}" class="inline"
+                                      onsubmit="return confirm('Zamítnout žádost uživatele {{ req.accepted_by.username|escapejs }}?');">
+                                    {% csrf_token %}
+                                    <button type="submit" class="px-2.5 py-1 rounded bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-700 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 font-medium transition">Zamítnout</button>
+                                </form>
                             </div>
                         </div>
                         {% endfor %}
@@ -1308,6 +1336,18 @@
         const shiftModal = document.getElementById('shiftDetailModal');
         const shiftModalCard = document.getElementById('shiftDetailModalCard');
 
+        const csrfToken = '{{ csrf_token }}';
+
+        function buildModalActionForm(actionUrl, label, btnClasses, confirmText) {
+            const onsubmitAttr = confirmText ? `onsubmit="return confirm('${confirmText}');"` : '';
+            return `
+                <form method="post" action="${actionUrl}" class="inline" ${onsubmitAttr}>
+                    <input type="hidden" name="csrfmiddlewaretoken" value="${csrfToken}">
+                    <button type="submit" class="${btnClasses}">${label}</button>
+                </form>
+            `;
+        }
+
         function openShiftModal(eventObj) {
             const props = eventObj.extendedProps || {};
             const startDate = eventObj.start ? new Date(eventObj.start).toLocaleString('cs-CZ', { dateStyle: 'full', timeStyle: 'short' }) : '—';
@@ -1328,31 +1368,31 @@
                 badge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800';
                 
                 if (props.canOffer) {
-                    actionContainer.innerHTML = `
-                        <a href="/offer/${props.shiftId}/" onclick="return confirm('Opravdu chcete nabídnout tuto směnu k výměně?');"
-                           class="px-3 py-1.5 rounded bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs">
-                            Nabídnout k výměně
-                        </a>
-                    `;
+                    actionContainer.innerHTML = buildModalActionForm(
+                        `/offer/${props.shiftId}/`,
+                        'Nabídnout k výměně',
+                        'px-3 py-1.5 rounded bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs',
+                        'Opravdu chcete nabídnout tuto směnu k výměně?'
+                    );
                 } else if (props.canCancelOffer) {
-                    actionContainer.innerHTML = `
-                        <a href="/cancel-offer/${props.shiftId}/"
-                           class="px-3 py-1.5 rounded bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-700 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 text-xs font-medium transition shadow-2xs">
-                            Vzít zpět
-                        </a>
-                    `;
+                    actionContainer.innerHTML = buildModalActionForm(
+                        `/cancel-offer/${props.shiftId}/`,
+                        'Vzít zpět',
+                        'px-3 py-1.5 rounded bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-700 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 text-xs font-medium transition shadow-2xs',
+                        ''
+                    );
                 }
             } else {
                 badge.textContent = 'Burza směn';
                 badge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800';
 
                 if (props.isRequested) {
-                    actionContainer.innerHTML = `
-                        <a href="/cancel-request/${props.shiftId}/" onclick="return confirm('Opravdu chcete zrušit svou žádost o tuto směnu?');"
-                           class="px-3 py-1.5 rounded bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-slate-200 dark:border-slate-700 text-xs font-medium transition shadow-2xs">
-                            Zrušit žádost
-                        </a>
-                    `;
+                    actionContainer.innerHTML = buildModalActionForm(
+                        `/cancel-request/${props.shiftId}/`,
+                        'Zrušit žádost',
+                        'px-3 py-1.5 rounded bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-slate-200 dark:border-slate-700 text-xs font-medium transition shadow-2xs',
+                        'Opravdu chcete zrušit svou žádost o tuto směnu?'
+                    );
                 } else if (props.hasConflict) {
                     actionContainer.innerHTML = `
                         <span class="px-3 py-1.5 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-medium">
@@ -1360,12 +1400,12 @@
                         </span>
                     `;
                 } else {
-                    actionContainer.innerHTML = `
-                        <a href="/request/${props.shiftId}/" onclick="return confirm('Opravdu chcete požádat o tuto směnu?');"
-                           class="px-3 py-1.5 rounded bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs">
-                            Mám zájem o směnu
-                        </a>
-                    `;
+                    actionContainer.innerHTML = buildModalActionForm(
+                        `/request/${props.shiftId}/`,
+                        'Mám zájem o směnu',
+                        'px-3 py-1.5 rounded bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs',
+                        'Opravdu chcete požádat o tuto směnu?'
+                    );
                 }
             }
 

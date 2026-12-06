@@ -51,6 +51,15 @@ class ShiftRequest(models.Model):
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     created_at = models.DateTimeField(auto_now_add=True)
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['shift', 'accepted_by'],
+                condition=models.Q(status='pending'),
+                name='unique_pending_shift_request',
+            )
+        ]
+
     def __str__(self):
         return f"Žádost o výměnu: {self.shift} -> pro {self.accepted_by.username}"
 

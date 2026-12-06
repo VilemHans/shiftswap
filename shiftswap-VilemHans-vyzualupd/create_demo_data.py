@@ -28,7 +28,8 @@ def get_or_create_user(username, password, role):
 
 jan = get_or_create_user("jan", "heslo123", "employee")
 petr = get_or_create_user("petr", "heslo123", "employee")
-admin = get_or_create_user("admin", "admin123", "manager")
+vilem = get_or_create_user("vilem", "heslo123", "employee")
+admin = get_or_create_user("admin", "heslo123", "manager")
 admin.is_staff = True
 admin.is_superuser = True
 admin.save()
@@ -73,4 +74,5 @@ Shift.objects.get_or_create(
 print("Hotovo! Byli vytvořeni uživatelé:")
 print(" - Uživatel: 'jan' | Heslo: 'heslo123' (Zaměstnanec)")
 print(" - Uživatel: 'petr' | Heslo: 'heslo123' (Zaměstnanec)")
-print(" - Uživatel: 'admin' | Heslo: 'admin123' (Manažer / Admin)")
+print(" - Uživatel: 'vilem' | Heslo: 'heslo123' (Zaměstnanec)")
+print(" - Uživatel: 'admin' | Heslo: 'heslo123' (Manažer / Admin)")
