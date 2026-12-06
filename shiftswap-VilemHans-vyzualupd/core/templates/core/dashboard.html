@@ -35,6 +35,36 @@
         </div>
         {% endif %}
 
+        <div class="mb-4 grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div class="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs">
+                <span class="text-slate-500">Naplánováno tento týden:</span>
+                <strong class="ml-1 text-slate-900 dark:text-white">{{ weekly_hours }} h</strong>
+            </div>
+            <div class="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs">
+                <span class="text-slate-500">Naplánováno tento měsíc:</span>
+                <strong class="ml-1 text-slate-900 dark:text-white">{{ monthly_hours }} h</strong>
+            </div>
+            {% if notifications %}
+            <div class="p-3 rounded-lg bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 text-xs">
+                <div class="flex justify-between"><strong>{{ notifications|length }} nových upozornění</strong>
+                  <form method="post" action="{% url 'notifications_read' %}">{% csrf_token %}<button class="underline">Přečíst</button></form>
+                </div>
+            </div>
+            {% endif %}
+        </div>
+
+        <details class="mb-4 p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+          <summary class="text-xs font-semibold cursor-pointer mb-2">Můj profil a konto</summary>
+          <form method="post" action="{% url 'update_profile' %}" class="grid sm:grid-cols-4 gap-2">
+            {% csrf_token %}
+            <input name="first_name" value="{{ request.user.first_name }}" placeholder="Jméno" class="px-3 py-2 border rounded text-xs dark:bg-slate-800">
+            <input name="last_name" value="{{ request.user.last_name }}" placeholder="Příjmení" class="px-3 py-2 border rounded text-xs dark:bg-slate-800">
+            <input name="email" value="{{ request.user.email }}" placeholder="E-mail" class="px-3 py-2 border rounded text-xs dark:bg-slate-800">
+            <button class="px-3 py-2 rounded bg-indigo-600 text-white text-xs">Uložit profil</button>
+          </form>
+          <a href="{% url 'password_change' %}" class="inline-block mt-3 text-xs text-indigo-600 dark:text-indigo-400 underline">Změnit heslo</a>
+        </details>
+
         {% if pending_requests %}
         <div class="mb-6 p-4 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 transition-colors">
             <div class="flex items-start gap-3">
@@ -187,6 +217,16 @@
                                                 <span>Nabídnout k výměně</span>
                                             </button>
                                         </form>
+                                        <form method="post" action="{% url 'offer_shift' shift.id %}" class="inline flex items-center gap-1">
+                                            {% csrf_token %}
+                                            <select name="target_user" required class="px-2 py-1.5 rounded border text-xs dark:bg-slate-800">
+                                                <option value="">Kolegovi…</option>
+                                                {% for emp in company_employees %}{% if emp.id != request.user.id %}
+                                                <option value="{{ emp.id }}">{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp.username }}{% endif %}</option>
+                                                {% endif %}{% endfor %}
+                                            </select>
+                                            <button type="submit" class="px-2.5 py-1.5 rounded border text-xs">Nabídnout přímo</button>
+                                        </form>
                                     {% elif shift.status == 'offered' %}
                                         <form method="post" action="{% url 'cancel_offer' shift.id %}" class="inline">
                                             {% csrf_token %}
@@ -240,6 +280,16 @@
                     {% endif %}
                 </div>
 
+                <form method="get" class="p-3 border-b border-slate-100 dark:border-slate-800 grid grid-cols-2 md:grid-cols-5 gap-2 text-xs">
+                    <input type="date" name="date_from" value="{{ request.GET.date_from }}" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+                    <input type="date" name="date_to" value="{{ request.GET.date_to }}" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+                    <select name="position" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+                        <option value="">Všechny pozice</option>
+                        {% for position in positions %}<option value="{{ position.id }}" {% if request.GET.position == position.id|stringformat:"s" %}selected{% endif %}>{{ position.name }}</option>{% endfor %}
+                    </select>
+                    <label class="flex items-center gap-2 px-2"><input type="checkbox" name="hide_conflicts" value="1" {% if request.GET.hide_conflicts %}checked{% endif %}> Skrýt kolize</label>
+                    <button class="px-3 py-1.5 rounded bg-slate-900 text-white">Filtrovat</button>
+                </form>
                 {% if market_shifts %}
                     <div class="divide-y divide-slate-100 dark:divide-slate-800">
                         {% for shift in market_shifts %}
@@ -310,6 +360,14 @@
                                         <form method="post" action="{% url 'request_shift' shift.id %}" class="inline"
                                               data-confirm="Opravdu chcete požádat o tuto směnu?">
                                             {% csrf_token %}
+                                            {% if shifts %}
+                                            <select name="offered_shift" class="px-2 py-1.5 rounded border text-xs dark:bg-slate-800 mr-1" title="Volitelná protisměna">
+                                                <option value="">Bez protisměny</option>
+                                                {% for own_shift in shifts %}{% if own_shift.status == 'assigned' %}
+                                                <option value="{{ own_shift.id }}">{{ own_shift.start_time|date:"d.m. H:i" }}</option>
+                                                {% endif %}{% endfor %}
+                                            </select>
+                                            {% endif %}
                                             <button type="submit"
                                                     class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs">
                                                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">

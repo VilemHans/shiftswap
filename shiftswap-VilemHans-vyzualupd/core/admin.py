@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Company, Profile, Shift, ShiftRequest, ShiftSwapLog
+from .models import Company, Position, Profile, Shift, ShiftRequest, ShiftSwapLog, Notification
 
 
 @admin.register(ShiftSwapLog)
@@ -14,3 +14,5 @@ admin.site.register(Company)
 admin.site.register(Profile)
 admin.site.register(Shift)
 admin.site.register(ShiftRequest)
+admin.site.register(Position)
+admin.site.register(Notification)

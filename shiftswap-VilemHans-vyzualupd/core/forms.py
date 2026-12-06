@@ -1,7 +1,9 @@
 from django import forms
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
-from .models import Company, Shift
+from django.utils import timezone
+from datetime import timedelta
+from .models import Company, Position, Shift
 
 
 def has_overlapping_shift(user, start_time, end_time, exclude_shift_id=None):
@@ -13,6 +15,48 @@ def has_overlapping_shift(user, start_time, end_time, exclude_shift_id=None):
     if exclude_shift_id is not None:
         qs = qs.exclude(id=exclude_shift_id)
     return qs.exists()
+
+
+def has_rest_violation(user, start_time, end_time, exclude_shift_id=None, minimum_rest_hours=None):
+    if minimum_rest_hours is None:
+        profile = getattr(user, 'profile', None)
+        company = profile.company if profile and profile.company else Company.objects.first()
+        minimum_rest_hours = company.minimum_rest_hours if company else 11
+    qs = Shift.objects.filter(user=user)
+    if exclude_shift_id is not None:
+        qs = qs.exclude(id=exclude_shift_id)
+    rest = timedelta(hours=minimum_rest_hours)
+    for shift in qs:
+        if end_time <= shift.start_time:
+            if shift.start_time - end_time < rest:
+                return True
+        elif start_time >= shift.end_time:
+            if start_time - shift.end_time < rest:
+                return True
+        else:
+            return True
+    return False
+
+
+def get_weekly_hours(user, week_start, exclude_shift_id=None):
+    week_end = week_start + timedelta(days=7)
+    qs = Shift.objects.filter(user=user, start_time__gte=week_start, start_time__lt=week_end)
+    if exclude_shift_id:
+        qs = qs.exclude(id=exclude_shift_id)
+    return sum((shift.end_time - shift.start_time).total_seconds() / 3600 for shift in qs)
+
+
+def has_weekly_limit_violation(user, start_time, end_time, exclude_shift_id=None):
+    profile = getattr(user, 'profile', None)
+    company = profile.company if profile and profile.company else Company.objects.first()
+    maximum = company.maximum_weekly_hours if company else 40
+    week_start = (timezone.localtime(start_time) - timedelta(days=timezone.localtime(start_time).weekday())).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    week_start = timezone.make_aware(week_start.replace(tzinfo=None), timezone.get_current_timezone())
+    existing = get_weekly_hours(user, week_start, exclude_shift_id)
+    proposed = (end_time - start_time).total_seconds() / 3600
+    return existing + proposed > maximum
 
 
 class ShiftCreateForm(forms.ModelForm):
@@ -27,7 +71,7 @@ class ShiftCreateForm(forms.ModelForm):
 
     class Meta:
         model = Shift
-        fields = ['start_time', 'end_time', 'note']
+        fields = ['start_time', 'end_time', 'note', 'position']
         error_messages = {
             'start_time': {
                 'required': "Vyplňte začátek směny.",
@@ -48,8 +92,10 @@ class ShiftCreateForm(forms.ModelForm):
             self.fields['employee_id'].queryset = User.objects.filter(
                 profile__company=manager_profile.company
             ).order_by('username')
+            self.fields['position'].queryset = Position.objects.filter(company=manager_profile.company)
         else:
             self.fields['employee_id'].queryset = User.objects.all().order_by('username')
+            self.fields['position'].queryset = Position.objects.all()
 
         dt_formats = ['%Y-%m-%dT%H:%M', '%Y-%m-%dT%H:%M:%S', '%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M']
         self.fields['start_time'].input_formats = dt_formats
@@ -72,6 +118,10 @@ class ShiftCreateForm(forms.ModelForm):
 
         if has_overlapping_shift(target_user, start_dt, end_dt):
             raise ValidationError(f"Zaměstnanec {target_user.username} již má v tomto čase jinou směnu.")
+        if has_rest_violation(target_user, start_dt, end_dt):
+            raise ValidationError(f"Zaměstnanec {target_user.username} by mezi směnami neměl dostatečný odpočinek.")
+        if has_weekly_limit_violation(target_user, start_dt, end_dt):
+            raise ValidationError(f"Zaměstnanec {target_user.username} by překročil maximální týdenní dotace.")
 
         target_profile = getattr(target_user, 'profile', None)
         manager_company = self.manager_profile.company if self.manager_profile else None

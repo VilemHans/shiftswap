@@ -17,7 +17,7 @@
         </span>
     </div>
 
-    <form method="post" action="{% url 'create_shift' %}" class="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+    <form method="post" action="{% url 'create_shift' %}" class="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
         {% csrf_token %}
         <div>
             <label for="managerEmployee" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Zaměstnanec</label>
@@ -37,6 +37,13 @@
             <label for="managerEndTime" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Konec směny</label>
             <input id="managerEndTime" type="datetime-local" name="end_time" required
                    class="w-full px-3 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
+        </div>
+        <div>
+            <label for="managerPosition" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Pozice</label>
+            <select id="managerPosition" name="position" class="w-full px-3 py-2 rounded-md border text-xs dark:bg-slate-800">
+                <option value="">Bez pozice</option>
+                {% for position in positions %}<option value="{{ position.id }}">{{ position.name }}</option>{% endfor %}
+            </select>
         </div>
         <div>
             <label for="managerNote" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Poznámka</label>
@@ -82,6 +89,50 @@
         </div>
     </div>
     {% endif %}
+
+    {% if company_shifts %}
+    <div class="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800">
+        <strong class="text-xs">Správa a přesun směn</strong>
+        <div class="mt-2 space-y-2">
+            {% for shift in company_shifts %}
+            <form method="post" action="{% url 'update_shift' shift.id %}" class="grid md:grid-cols-6 gap-2 text-xs">
+                {% csrf_token %}
+                <select name="employee_id" class="px-2 py-1 border rounded dark:bg-slate-800">
+                    {% for emp in company_employees %}<option value="{{ emp.id }}" {% if emp.id == shift.user_id %}selected{% endif %}>{{ emp.get_full_name|default:emp.username }}</option>{% endfor %}
+                </select>
+                <input type="datetime-local" name="start_time" value="{{ shift.start_time|date:'Y-m-d\TH:i' }}" class="px-2 py-1 border rounded dark:bg-slate-800">
+                <input type="datetime-local" name="end_time" value="{{ shift.end_time|date:'Y-m-d\TH:i' }}" class="px-2 py-1 border rounded dark:bg-slate-800">
+                <input name="note" value="{{ shift.note }}" class="px-2 py-1 border rounded dark:bg-slate-800">
+                <button class="px-2 py-1 rounded bg-indigo-600 text-white">Uložit</button>
+            </form>
+            <form method="post" action="{% url 'delete_shift' shift.id %}" class="inline" data-confirm="Smazat tuto směnu?">{% csrf_token %}<button class="text-[11px] text-rose-600">Smazat</button></form>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    <div class="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800 grid md:grid-cols-2 gap-4">
+        <form method="post" action="{% url 'create_employee' %}" class="grid grid-cols-2 gap-2 text-xs">
+            {% csrf_token %}
+            <strong class="col-span-2">Nový zaměstnanec</strong>
+            <input name="username" required placeholder="Uživatelské jméno" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+            <input name="email" type="email" placeholder="E-mail" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+            <input name="first_name" placeholder="Jméno" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+            <input name="last_name" placeholder="Příjmení" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+            <button class="col-span-2 px-3 py-1.5 rounded bg-slate-900 text-white">Vytvořit zaměstnance</button>
+        </form>
+        <div class="text-xs">
+            <strong>Odpracované hodiny tento měsíc</strong>
+            <div class="mt-2 space-y-1">
+                {% for emp, hours in employee_hours %}
+                <div class="flex justify-between border-b border-slate-100 dark:border-slate-800 py-1">
+                    <span>{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp.username }}{% endif %}</span>
+                    <span>{{ hours }} h</span>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
 
     <div class="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800">
         <div class="flex items-center justify-between mb-3">

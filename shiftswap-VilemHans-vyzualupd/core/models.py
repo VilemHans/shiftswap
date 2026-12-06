@@ -5,6 +5,9 @@ from django.contrib.auth.models import User
 class Company(models.Model):
     name = models.CharField(max_length=100, verbose_name="Název provozovny")
     created_at = models.DateTimeField(auto_now_add=True)
+    manager_approval_required = models.BooleanField(default=False, verbose_name="Vyžadovat finální schválení manažera")
+    minimum_rest_hours = models.PositiveIntegerField(default=11, verbose_name="Minimální odpočinek (hodiny)")
+    maximum_weekly_hours = models.PositiveIntegerField(default=40, verbose_name="Maximální týdenní dotace (hodiny)")
 
     def __str__(self):
         return self.name
@@ -18,10 +21,23 @@ class Profile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE)
     company = models.ForeignKey(Company, on_delete=models.SET_NULL, null=True, blank=True)
     role = models.CharField(max_length=10, choices=ROLE_CHOICES, default='employee')
+    is_active = models.BooleanField(default=True, verbose_name="Aktivní účet")
+    positions = models.ManyToManyField('Position', blank=True, related_name='employees', verbose_name="Pracovní pozice")
 
     def __str__(self):
         return f"{self.user.username} ({self.get_role_display()})"
 
+
+class Position(models.Model):
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='positions')
+    name = models.CharField(max_length=100)
+
+    class Meta:
+        ordering = ['name']
+        unique_together = ('company', 'name')
+
+    def __str__(self):
+        return self.name
 # Model pro Směnu
 class Shift(models.Model):
     STATUS_CHOICES = (
@@ -34,6 +50,7 @@ class Shift(models.Model):
     end_time = models.DateTimeField(verbose_name="Konec směny")
     note = models.TextField(blank=True, verbose_name="Poznámka")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='assigned')
+    position = models.ForeignKey(Position, on_delete=models.SET_NULL, null=True, blank=True, related_name='shifts')
 
     def __str__(self):
         return f"Směna: {self.user.username} ({self.start_time.strftime('%d.%m. %H:%M')})"
@@ -48,7 +65,18 @@ class ShiftRequest(models.Model):
     shift = models.ForeignKey(Shift, on_delete=models.CASCADE)
     offered_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='offered_requests')
     accepted_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='accepted_requests')
+    offered_shift = models.ForeignKey(
+        Shift,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='counter_requests',
+    )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    owner_approved = models.BooleanField(default=False)
+    manager_approved = models.BooleanField(default=False)
+    owner_approved_at = models.DateTimeField(null=True, blank=True)
+    manager_approved_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -62,6 +90,17 @@ class ShiftRequest(models.Model):
 
     def __str__(self):
         return f"Žádost o výměnu: {self.shift} -> pro {self.accepted_by.username}"
+
+
+class Notification(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')
+    title = models.CharField(max_length=150)
+    message = models.TextField()
+    is_read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
 
 
 # Auditní log výměn a změn směn pro admina / manažera
