@@ -133,7 +133,7 @@
         <strong class="text-xs">Správa a přesun směn</strong>
         <div class="mt-2 space-y-2">
             {% for shift in company_shifts %}
-            <form method="post" action="{% url 'update_shift' shift.id %}" class="grid md:grid-cols-7 gap-2 text-xs">
+            <form method="post" action="{% url 'update_shift' shift.id %}" class="grid md:grid-cols-6 gap-2 text-xs">
                 {% csrf_token %}
                 <select name="employee_id" class="px-2 py-1 border rounded dark:bg-slate-800">
                     {% for emp in company_employees %}{% if emp.is_active %}<option value="{{ emp.id }}" {% if emp.id == shift.user_id %}selected{% endif %}>{{ emp.get_full_name|default:emp.username }}</option>{% endif %}{% endfor %}

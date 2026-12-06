@@ -7,6 +7,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.crypto import get_random_string
@@ -89,6 +90,93 @@ def _shift_request_error(user, shift, offered_shift=None):
     return None
 
 
+def _finalize_shift_request(shift_request, shift, performed_by):
+    recipient_profile = _get_user_profile(shift_request.accepted_by)
+    if (
+        not shift_request.accepted_by.is_active
+        or (recipient_profile and not recipient_profile.is_active)
+        or (shift_request.direct_offer and not recipient_profile)
+        or (
+            recipient_profile
+            and shift_request.direct_offer
+            and recipient_profile.company_id != shift.company_id
+        )
+        or (
+            recipient_profile
+            and not shift_request.direct_offer
+            and recipient_profile.company_id
+            and recipient_profile.company_id != shift.company_id
+        )
+    ):
+        return "Zaměstnanec již není aktivní nebo nepatří do této provozovny."
+
+    accepted_shift_error = _shift_request_error(
+        shift_request.accepted_by,
+        shift,
+        shift_request.offered_shift,
+    )
+    if accepted_shift_error:
+        return f"Žádost nelze schválit: {accepted_shift_error}"
+
+    offered_shift = None
+    if shift_request.offered_shift_id:
+        offered_shift = get_object_or_404(
+            Shift.objects.select_for_update(),
+            id=shift_request.offered_shift_id,
+        )
+        if (
+            offered_shift.user_id != shift_request.accepted_by_id
+            or offered_shift.status != 'assigned'
+            or offered_shift.end_time < timezone.now()
+            or offered_shift.company_id != shift.company_id
+        ):
+            return "Nabízená protisměna již není dostupná."
+        owner_shift_error = _shift_request_error(
+            shift_request.offered_by,
+            offered_shift,
+            shift,
+        )
+        if owner_shift_error:
+            return f"Žádost nelze schválit: {owner_shift_error}"
+        offered_shift.user = shift_request.offered_by
+        offered_shift.save(update_fields=['user'])
+
+    shift.user = shift_request.accepted_by
+    shift.status = 'assigned'
+    shift.save(update_fields=['user', 'status'])
+
+    shift_request.status = 'approved'
+    request_update_fields = ['status']
+    if _is_manager_for_company(performed_by, shift.company) and shift.company.manager_approval_required:
+        shift_request.manager_approved = True
+        shift_request.manager_approved_at = timezone.now()
+        request_update_fields.extend(['manager_approved', 'manager_approved_at'])
+    shift_request.save(update_fields=request_update_fields)
+    _notify(shift_request.accepted_by, "Směna schválena", "Vaše žádost o směnu byla schválena.")
+    _notify(shift_request.offered_by, "Směna schválena", "Výměna směny byla schválena.")
+    _log_shift_action(
+        shift,
+        'approved',
+        performed_by=performed_by,
+        from_user=shift_request.offered_by,
+        to_user=shift_request.accepted_by,
+    )
+    ShiftRequest.objects.filter(shift=shift, status='pending').exclude(
+        id=shift_request.id
+    ).update(status='rejected')
+    return None
+
+
+def _cancel_pending_shift_requests(shift, title, message):
+    pending = ShiftRequest.objects.filter(
+        Q(shift=shift) | Q(offered_shift=shift),
+        status='pending',
+    ).select_for_update().select_related('accepted_by')
+    for shift_request in pending:
+        _notify(shift_request.accepted_by, title, message)
+    pending.update(status='rejected')
+
+
 @login_required(login_url='login')
 def dashboard(request):
     now = timezone.now()
@@ -98,6 +186,7 @@ def dashboard(request):
     user_shifts_qs = Shift.objects.filter(user=request.user, end_time__gte=now).order_by('start_time')
     user_shifts_all = list(user_shifts_qs)
     shifts_page = Paginator(user_shifts_qs, 10).get_page(request.GET.get('shifts_page'))
+    exchange_shifts = [shift for shift in user_shifts_all if shift.status == 'assigned']
 
     market_shifts_qs = (
         Shift.objects.filter(status='offered', end_time__gte=now)
@@ -119,12 +208,27 @@ def dashboard(request):
     if position_id:
         market_shifts_qs = market_shifts_qs.filter(position_id=position_id)
 
-    market_page = Paginator(market_shifts_qs, 10).get_page(request.GET.get('market_page'))
+    if hide_conflicts:
+        market_candidates = [
+            shift for shift in market_shifts_qs
+            if not _shift_request_error(request.user, shift)
+        ]
+        market_source = market_candidates
+    else:
+        market_source = market_shifts_qs
+    market_page = Paginator(market_source, 10).get_page(request.GET.get('market_page'))
 
     pending_requests = ShiftRequest.objects.filter(
         offered_by=request.user,
-        status='pending'
+        status='pending',
+        direct_offer=False,
     ).select_related('shift', 'accepted_by')
+    incoming_direct_offers = ShiftRequest.objects.filter(
+        accepted_by=request.user,
+        direct_offer=True,
+        status='pending',
+        recipient_approved=False,
+    ).select_related('shift', 'offered_by', 'offered_shift').order_by('-created_at')
 
     # IDs směn, o které již přihlášený uživatel zažádal a žádost čeká na schválení
     user_requested_shift_ids = set(
@@ -136,22 +240,27 @@ def dashboard(request):
 
     for shift in market_page:
         shift.is_requested = shift.id in user_requested_shift_ids
-        shift.has_conflict = bool(_shift_request_error(request.user, shift))
-    if hide_conflicts:
-        market_shifts_qs = market_shifts_qs.filter(id__in=[s.id for s in market_shifts_qs if not _shift_request_error(request.user, s)])
+        shift.has_conflict = False if hide_conflicts else bool(_shift_request_error(request.user, shift))
 
     # Odeslané žádosti přihlášeného uživatele (přehled mých žádostí)
     my_sent_requests = ShiftRequest.objects.filter(
-        accepted_by=request.user
+        accepted_by=request.user,
+        direct_offer=False,
     ).select_related('shift', 'shift__user').order_by('-created_at')[:10]
 
     # Manažerská data (zaměstnanci provozovny + čekající výměny v provozovně + log výměn)
     company_employees = []
+    colleagues = []
     company_pending_requests = []
     swap_logs_page = None
     positions = Position.objects.none()
     if user_profile and user_profile.company:
         positions = Position.objects.filter(company=user_profile.company)
+        colleagues = User.objects.filter(
+            profile__company=user_profile.company,
+            profile__is_active=True,
+            is_active=True,
+        ).exclude(id=request.user.id).select_related('profile').order_by('first_name', 'last_name', 'username')
     manager_company = user_profile.company if is_manager else None
     if is_manager:
         if user_profile.company:
@@ -159,7 +268,10 @@ def dashboard(request):
             company_pending_requests = ShiftRequest.objects.filter(
                 status='pending',
                 shift__company=user_profile.company
-            ).exclude(offered_by=request.user).select_related('shift', 'offered_by', 'accepted_by').order_by('-created_at')
+            ).filter(
+                (Q(direct_offer=False) & ~Q(offered_by=request.user))
+                | Q(direct_offer=True, recipient_approved=True)
+            ).select_related('shift', 'offered_by', 'accepted_by').order_by('-created_at')
             swap_logs_qs = ShiftSwapLog.objects.filter(
                 company=user_profile.company
             ).select_related('from_user', 'to_user', 'performed_by')
@@ -167,7 +279,10 @@ def dashboard(request):
             company_employees = User.objects.all().select_related('profile').prefetch_related('profile__positions').order_by('username')
             company_pending_requests = ShiftRequest.objects.filter(
                 status='pending'
-            ).exclude(offered_by=request.user).select_related('shift', 'offered_by', 'accepted_by').order_by('-created_at')
+            ).filter(
+                (Q(direct_offer=False) & ~Q(offered_by=request.user))
+                | Q(direct_offer=True, recipient_approved=True)
+            ).select_related('shift', 'offered_by', 'accepted_by').order_by('-created_at')
             swap_logs_qs = ShiftSwapLog.objects.select_related('from_user', 'to_user', 'performed_by')
         swap_logs_page = Paginator(swap_logs_qs, 10).get_page(request.GET.get('logs_page'))
 
@@ -202,14 +317,17 @@ def dashboard(request):
     return render(request, 'core/dashboard.html', {
         'shifts': shifts_page,
         'shifts_total': shifts_page.paginator.count,
+        'exchange_shifts': exchange_shifts,
         'market_shifts': market_page,
         'market_total': market_page.paginator.count,
         'user_requested_shift_ids': user_requested_shift_ids,
         'pending_requests': pending_requests,
+        'incoming_direct_offers': incoming_direct_offers,
         'my_sent_requests': my_sent_requests,
         'user_profile': user_profile,
         'is_manager': is_manager,
         'company_employees': company_employees,
+        'colleagues': colleagues,
         'company_pending_requests': company_pending_requests,
         'swap_logs': swap_logs_page,
         'positions': positions,
@@ -376,11 +494,11 @@ def move_calendar_shift(request, shift_id):
             return JsonResponse({'error': error}, status=400)
 
         previous_owner = shift.user
-        if shift.status == 'offered':
-            pending = ShiftRequest.objects.filter(shift=shift, status='pending').select_related('accepted_by')
-            for shift_request in pending:
-                _notify(shift_request.accepted_by, "Nabídka směny změněna", "Manažer změnil čas směny; původní žádost byla zrušena.")
-            pending.update(status='rejected')
+        _cancel_pending_shift_requests(
+            shift,
+            "Žádost o směnu zrušena",
+            "Manažer změnil čas směny; původní žádost byla zrušena.",
+        )
         shift.start_time = start_time
         shift.end_time = end_time
         shift.save(update_fields=['start_time', 'end_time'])
@@ -401,12 +519,25 @@ def offer_shift(request, shift_id):
         if shift.status != 'assigned':
             messages.info(request, "Tato směna již je nabídnuta na burze.")
             return redirect('dashboard')
+        if ShiftRequest.objects.filter(shift=shift, status='pending').exists():
+            messages.error(request, "Tato směna již má čekající žádost.")
+            return redirect('dashboard')
         target_user_id = request.POST.get('target_user')
         if target_user_id:
             target = get_object_or_404(User, id=target_user_id)
             profile = _get_user_profile(target)
-            if not profile or profile.company_id != shift.company_id:
+            if (
+                target == request.user
+                or not target.is_active
+                or not profile
+                or not profile.is_active
+                or profile.company_id != shift.company_id
+            ):
                 messages.error(request, "Směnu lze nabídnout pouze kolegovi ze stejné provozovny.")
+                return redirect('dashboard')
+            error = _shift_request_error(target, shift)
+            if error:
+                messages.error(request, f"Nelze nabídnout směnu tomuto kolegovi: {error}")
                 return redirect('dashboard')
             try:
                 ShiftRequest.objects.create(
@@ -414,6 +545,9 @@ def offer_shift(request, shift_id):
                     offered_by=request.user,
                     accepted_by=target,
                     status='pending',
+                    direct_offer=True,
+                    owner_approved=True,
+                    owner_approved_at=timezone.now(),
                 )
             except IntegrityError:
                 messages.info(request, "Přímá žádost pro tohoto kolegu již existuje.")
@@ -469,8 +603,12 @@ def request_shift(request, shift_id):
                 id=offered_shift_id,
                 user=request.user,
             )
-            if offered_shift.company_id != shift.company_id:
-                messages.error(request, "Obě směny musí patřit do stejné provozovny.")
+            if (
+                offered_shift.status != 'assigned'
+                or offered_shift.end_time < timezone.now()
+                or offered_shift.company_id != shift.company_id
+            ):
+                messages.error(request, "Protisměna musí být budoucí, přiřazená vám a ze stejné provozovny.")
                 return redirect('dashboard')
 
         error = _shift_request_error(request.user, shift, offered_shift)
@@ -518,73 +656,89 @@ def approve_request(request, request_id):
             status='pending',
         )
         is_owner = shift_request.offered_by == request.user
+        is_recipient = shift_request.accepted_by == request.user
         is_manager = _is_manager_for_company(request.user, shift_request.shift.company)
-        if not is_owner and not is_manager:
-            messages.error(request, "Nemáte oprávnění schválit tuto žádost.")
-            return redirect('dashboard')
-
         shift = get_object_or_404(Shift.objects.select_for_update(), id=shift_request.shift_id)
         company = shift.company
-        if shift.status not in ('offered', 'assigned') or shift.end_time < timezone.now():
+        if shift.end_time < timezone.now():
             messages.error(request, "Směnu již nelze převést (není v nabídce nebo již proběhla).")
             return redirect('dashboard')
 
-        if is_owner and not (is_manager and company.manager_approval_required and shift_request.owner_approved):
-            shift_request.owner_approved = True
-            shift_request.owner_approved_at = timezone.now()
-            shift_request.save(update_fields=['owner_approved', 'owner_approved_at'])
-            if company.manager_approval_required:
+        if shift_request.direct_offer:
+            if is_recipient and not shift_request.recipient_approved:
+                target_profile = _get_user_profile(request.user)
+                if (
+                    not request.user.is_active
+                    or not target_profile
+                    or not target_profile.is_active
+                    or target_profile.company_id != shift.company_id
+                    or shift.status != 'assigned'
+                ):
+                    messages.error(request, "Tuto nabídku již nelze přijmout.")
+                    return redirect('dashboard')
+                error = _shift_request_error(request.user, shift)
+                if error:
+                    messages.error(request, f"Nabídku nelze přijmout: {error}")
+                    return redirect('dashboard')
+                shift_request.recipient_approved = True
+                shift_request.save(update_fields=['recipient_approved'])
+                if company.manager_approval_required:
+                    manager = User.objects.filter(
+                        profile__role='manager',
+                        profile__company=company,
+                        is_active=True,
+                    ).first()
+                    _notify(manager, "Přímá nabídka čeká na schválení", "Kolega nabídku přijal; je potřeba finální schválení manažera.")
+                    messages.success(request, "Nabídka přijata; čeká na finální schválení manažera.")
+                    return redirect('dashboard')
+            elif is_manager and company.manager_approval_required:
+                if not shift_request.recipient_approved:
+                    messages.error(request, "Nejprve musí nabídku přijmout oslovený kolega.")
+                    return redirect('dashboard')
+            elif is_recipient:
+                messages.info(request, "Tuto přímou nabídku jste již přijali.")
+                return redirect('dashboard')
+            else:
+                messages.error(request, "Přímou nabídku může přijmout pouze oslovený kolega.")
+                return redirect('dashboard')
+        elif not is_owner and not is_manager:
+            messages.error(request, "Nemáte oprávnění schválit tuto žádost.")
+            return redirect('dashboard')
+        elif is_owner and company.manager_approval_required:
+            if shift_request.owner_approved and not is_manager:
+                messages.info(request, "Vaše potvrzení již bylo zaznamenáno; žádost čeká na manažera.")
+                return redirect('dashboard')
+            if not shift_request.owner_approved:
+                shift_request.owner_approved = True
+                shift_request.owner_approved_at = timezone.now()
+                shift_request.save(update_fields=['owner_approved', 'owner_approved_at'])
+                manager = User.objects.filter(
+                    profile__role='manager',
+                    profile__company=company,
+                    is_active=True,
+                ).first()
                 _notify(
-                    User.objects.filter(profile__role='manager', profile__company=company).first(),
+                    manager,
                     "Žádost čeká na manažera",
-                    f"Výměna směny potřebuje finální schválení manažera.",
+                    "Výměna směny potřebuje finální schválení manažera.",
                 )
                 messages.success(request, "Potvrzení vlastníkem směny bylo uložené; žádost čeká na manažera.")
                 return redirect('dashboard')
-        elif is_manager and company.manager_approval_required:
-            if not shift_request.owner_approved:
-                messages.error(request, "Nejprve musí žádost potvrdit vlastník směny.")
-                return redirect('dashboard')
-            shift_request.manager_approved = True
-            shift_request.manager_approved_at = timezone.now()
-            shift_request.save(update_fields=['manager_approved', 'manager_approved_at'])
-
-        accepted_shift_error = _shift_request_error(
-            shift_request.accepted_by,
-            shift,
-            shift_request.offered_shift,
-        )
-        if accepted_shift_error:
-            messages.error(request, f"Žádost nelze schválit: {accepted_shift_error}")
+        elif is_manager and company.manager_approval_required and not shift_request.owner_approved:
+            messages.error(request, "Nejprve musí žádost potvrdit vlastník směny.")
             return redirect('dashboard')
 
-        if shift_request.offered_shift:
-            owner_shift_error = _shift_request_error(
-                shift_request.offered_by,
-                shift_request.offered_shift,
-                shift,
-            )
-            if owner_shift_error:
-                messages.error(request, f"Žádost nelze schválit: {owner_shift_error}")
-                return redirect('dashboard')
-            offered_shift = get_object_or_404(Shift.objects.select_for_update(), id=shift_request.offered_shift_id)
-            if offered_shift.user_id != shift_request.accepted_by.id or offered_shift.status != 'assigned':
-                messages.error(request, "Nabízená protisměna již není přiřazena žádajícího zaměstnance.")
-                return redirect('dashboard')
-            offered_shift.user = shift_request.offered_by
-            offered_shift.status = 'assigned'
-            offered_shift.save()
+        if shift_request.direct_offer and shift.status != 'assigned':
+            messages.error(request, "Tuto přímou nabídku již nelze přijmout.")
+            return redirect('dashboard')
+        if not shift_request.direct_offer and shift.status not in ('offered', 'assigned'):
+            messages.error(request, "Směnu již nelze převést (není v nabídce nebo již proběhla).")
+            return redirect('dashboard')
 
-        shift.user = shift_request.accepted_by
-        shift.status = 'assigned'
-        shift.save()
-
-        shift_request.status = 'approved'
-        shift_request.save()
-        _notify(shift_request.accepted_by, "Směna schválena", "Vaše žádost o směnu byla schválena.")
-        _notify(shift_request.offered_by, "Směna schválena", "Výměna směny byla schválena.")
-        _log_shift_action(shift, 'approved', performed_by=request.user, from_user=shift_request.offered_by, to_user=shift_request.accepted_by)
-        ShiftRequest.objects.filter(shift=shift, status='pending').exclude(id=shift_request.id).update(status='rejected')
+        error = _finalize_shift_request(shift_request, shift, request.user)
+        if error:
+            messages.error(request, error)
+            return redirect('dashboard')
 
     messages.success(request, f"Směna byla předána uživateli {shift_request.accepted_by.username}.")
     return redirect('dashboard')
@@ -599,13 +753,22 @@ def reject_request(request, request_id):
             id=request_id,
             status='pending',
         )
-        if shift_request.offered_by != request.user and not _is_manager_for_company(request.user, shift_request.shift.company):
+        is_manager = _is_manager_for_company(request.user, shift_request.shift.company)
+        authorized = (
+            shift_request.accepted_by == request.user or is_manager
+            if shift_request.direct_offer
+            else shift_request.offered_by == request.user or is_manager
+        )
+        if not authorized:
             messages.error(request, "Nemáte oprávnění zamítnout tuto žádost.")
             return redirect('dashboard')
 
         shift_request.status = 'rejected'
         shift_request.save()
-        _notify(shift_request.accepted_by, "Směna zamítnuta", "Vaše žádost o směnu byla zamítnuta.")
+        if shift_request.direct_offer:
+            _notify(shift_request.offered_by, "Přímá nabídka odmítnuta", "Oslovený kolega vaši nabídku odmítl.")
+        else:
+            _notify(shift_request.accepted_by, "Směna zamítnuta", "Vaše žádost o směnu byla zamítnuta.")
         _log_shift_action(
             shift_request.shift,
             'rejected',
@@ -642,29 +805,39 @@ def create_shift(request):
 @login_required(login_url='login')
 @require_POST
 def update_shift(request, shift_id):
-        profile = _get_user_profile(request.user)
-        shift = get_object_or_404(Shift, id=shift_id)
-        if not profile or profile.role != 'manager' or (profile.company and shift.company_id != profile.company_id):
+    with transaction.atomic():
+        shift = get_object_or_404(
+            Shift.objects.select_for_update().select_related('company', 'user'),
+            id=shift_id,
+        )
+        if not _is_manager_for_company(request.user, shift.company):
             messages.error(request, "Nemáte oprávnění upravit tuto směnu.")
             return redirect('dashboard')
-        try:
-            start_time = parse_datetime(request.POST.get('start_time', ''))
-            end_time = parse_datetime(request.POST.get('end_time', ''))
-            if timezone.is_naive(start_time):
-                start_time = timezone.make_aware(start_time, timezone.get_current_timezone())
-            if timezone.is_naive(end_time):
-                end_time = timezone.make_aware(end_time, timezone.get_current_timezone())
-        except (TypeError, ValueError):
-            start_time = end_time = None
-        employee_id = request.POST.get('employee_id')
-        target = get_object_or_404(User, id=employee_id)
-        if end_time is None or start_time is None or end_time <= start_time:
+
+        start_time = _parse_iso_param(request.POST.get('start_time', ''))
+        end_time = _parse_iso_param(request.POST.get('end_time', ''))
+        if not start_time or not end_time or end_time <= start_time:
             messages.error(request, "Neplatný časový rozsah směny.")
             return redirect('dashboard')
+
+        target = get_object_or_404(User, id=request.POST.get('employee_id'))
         target_profile = _get_user_profile(target)
-        if not target_profile or not target_profile.is_active or not target.is_active or target_profile.company_id != shift.company_id:
-            messages.error(request, "Zaměstnanec musí být z této provozovny.")
+        if (
+            not target.is_active
+            or not target_profile
+            or not target_profile.is_active
+            or target_profile.company_id != shift.company_id
+        ):
+            messages.error(request, "Zaměstnanec musí být aktivní a z této provozovny.")
             return redirect('dashboard')
+
+        position_id = request.POST.get('position') or None
+        if position_id:
+            position = get_object_or_404(Position, id=position_id, company=shift.company)
+            if not target_profile.positions.filter(id=position.id).exists():
+                messages.error(request, "Zaměstnanec nemá kvalifikaci pro vybranou pozici.")
+                return redirect('dashboard')
+
         if has_overlapping_shift(target, start_time, end_time, exclude_shift_id=shift.id):
             messages.error(request, "Nový čas se překrývá s jinou směnou zaměstnance.")
             return redirect('dashboard')
@@ -674,39 +847,55 @@ def update_shift(request, shift_id):
         if has_weekly_limit_violation(target, start_time, end_time, exclude_shift_id=shift.id):
             messages.error(request, "Zaměstnanec by překročil maximální týdenní dotaci.")
             return redirect('dashboard')
-        position_id = request.POST.get('position')
-        if position_id:
-            position = get_object_or_404(Position, id=position_id, company=shift.company)
-            if not target_profile.positions.filter(id=position.id).exists():
-                messages.error(request, "Zaměstnanec nemá kvalifikaci pro vybranou pozici.")
-                return redirect('dashboard')
+
         previous_owner = shift.user
+        changed_for_requests = (
+            shift.start_time != start_time
+            or shift.end_time != end_time
+            or shift.user_id != target.id
+            or shift.position_id != position_id
+        )
+        if changed_for_requests:
+            _cancel_pending_shift_requests(
+                shift,
+                "Žádost o směnu zrušena",
+                "Manažer změnil čas, vlastníka nebo pozici směny; původní žádost byla zrušena.",
+            )
+
         shift.start_time = start_time
         shift.end_time = end_time
         shift.user = target
         shift.note = (request.POST.get('note') or '').strip()
-        shift.position_id = position_id or None
+        shift.position_id = position_id
         shift.save()
         _notify(target, "Směna upravena", "Manažer upravil vaši naplánovanou směnu.")
         if previous_owner != target:
             _notify(previous_owner, "Směna přeřazena", "Manažer přeřadil vaši směnu jinému zaměstnanci.")
         _log_shift_action(shift, 'edited', performed_by=request.user, from_user=previous_owner, to_user=target)
-        messages.success(request, "Směna byla upravena.")
-        return redirect('dashboard')
+    messages.success(request, "Směna byla upravena.")
+    return redirect('dashboard')
 
 
 @login_required(login_url='login')
 @require_POST
 def delete_shift(request, shift_id):
-        profile = _get_user_profile(request.user)
-        shift = get_object_or_404(Shift, id=shift_id)
-        if not profile or profile.role != 'manager' or (profile.company and shift.company_id != profile.company_id):
+    with transaction.atomic():
+        shift = get_object_or_404(
+            Shift.objects.select_for_update().select_related('company', 'user'),
+            id=shift_id,
+        )
+        if not _is_manager_for_company(request.user, shift.company):
             messages.error(request, "Nemáte oprávnění smazat tuto směnu.")
             return redirect('dashboard')
+        _cancel_pending_shift_requests(
+            shift,
+            "Žádost o směnu zrušena",
+            "Manažer odstranil jednu ze směn uvedených v žádosti; původní žádost byla zrušena.",
+        )
         _notify(shift.user, "Směna zrušena", "Manažer odstranil vaši naplánovanou směnu.")
         shift.delete()
-        messages.success(request, "Směna byla smazána.")
-        return redirect('dashboard')
+    messages.success(request, "Směna byla smazána.")
+    return redirect('dashboard')
 
 
 @login_required(login_url='login')

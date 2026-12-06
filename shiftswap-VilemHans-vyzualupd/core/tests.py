@@ -4,7 +4,7 @@ from django.utils import timezone
 from django.test import override_settings
 from datetime import timedelta
 from urllib.parse import urlparse
-from core.models import Company, Position, Profile, Shift, ShiftRequest, ShiftSwapLog
+from core.models import Company, Notification, Position, Profile, Shift, ShiftRequest, ShiftSwapLog
 
 
 class DashboardNavigationTests(TestCase):
@@ -526,3 +526,233 @@ class DashboardNavigationTests(TestCase):
         self.assertEqual(response.status_code, 302)
         invitee.refresh_from_db()
         self.assertTrue(invitee.check_password('ComplexStrongPassphrase#742'))
+
+
+class ShiftRequestRegressionTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.company = Company.objects.create(name="Regression Company")
+        self.owner = User.objects.create_user(username="owner", password="password123")
+        self.employee = User.objects.create_user(username="employee", password="password123")
+        Profile.objects.create(user=self.owner, company=self.company, role='employee')
+        Profile.objects.create(user=self.employee, company=self.company, role='employee')
+        now = timezone.now()
+        self.owned_shift = Shift.objects.create(
+            user=self.owner,
+            company=self.company,
+            start_time=now + timedelta(days=1, hours=8),
+            end_time=now + timedelta(days=1, hours=16),
+            note="Owner shift",
+        )
+        self.market_shift = Shift.objects.create(
+            user=self.employee,
+            company=self.company,
+            start_time=now + timedelta(days=3, hours=8),
+            end_time=now + timedelta(days=3, hours=16),
+            note="Market shift",
+            status='offered',
+        )
+
+    def test_hide_conflicts_filters_before_market_pagination(self):
+        conflict = Shift.objects.create(
+            user=self.employee,
+            company=self.company,
+            start_time=self.owned_shift.start_time + timedelta(hours=1),
+            end_time=self.owned_shift.end_time + timedelta(hours=1),
+            status='offered',
+        )
+        now = timezone.now()
+        for day in range(10, 20):
+            Shift.objects.create(
+                user=self.employee,
+                company=self.company,
+                start_time=now + timedelta(days=day, hours=8),
+                end_time=now + timedelta(days=day, hours=16),
+                status='offered',
+            )
+
+        self.client.force_login(self.owner)
+        response = self.client.get('/?hide_conflicts=1')
+
+        self.assertEqual(response.context['market_total'], 11)
+        self.assertEqual(len(response.context['market_shifts']), 10)
+        self.assertNotIn(conflict.id, [shift.id for shift in response.context['market_shifts']])
+
+    def test_employee_can_receive_and_accept_direct_offer(self):
+        self.client.force_login(self.owner)
+        response = self.client.get('/')
+        self.assertIn(self.employee, response.context['colleagues'])
+        self.assertContains(response, f'value="{self.employee.id}"')
+
+        self.client.post(f'/offer/{self.owned_shift.id}/', {'target_user': self.employee.id})
+        request = ShiftRequest.objects.get(shift=self.owned_shift, accepted_by=self.employee)
+        self.assertTrue(request.direct_offer)
+        self.assertEqual(self.owned_shift.status, 'assigned')
+
+        self.client.force_login(self.employee)
+        response = self.client.get('/')
+        self.assertContains(response, 'Přímé nabídky směn')
+        self.client.post(f'/approve/{request.id}/')
+
+        request.refresh_from_db()
+        self.owned_shift.refresh_from_db()
+        self.assertEqual(request.status, 'approved')
+        self.assertEqual(self.owned_shift.user, self.employee)
+
+    def test_direct_offer_rejects_recipient_with_a_conflict(self):
+        Shift.objects.create(
+            user=self.employee,
+            company=self.company,
+            start_time=self.owned_shift.start_time,
+            end_time=self.owned_shift.end_time,
+        )
+        self.client.force_login(self.owner)
+
+        self.client.post(f'/offer/{self.owned_shift.id}/', {'target_user': self.employee.id})
+
+        self.assertFalse(ShiftRequest.objects.filter(shift=self.owned_shift).exists())
+        self.owned_shift.refresh_from_db()
+        self.assertEqual(self.owned_shift.status, 'assigned')
+
+    def test_direct_offer_waits_for_manager_after_recipient_accepts(self):
+        manager = User.objects.create_user(username="manager", password="password123")
+        Profile.objects.create(user=manager, company=self.company, role='manager')
+        self.company.manager_approval_required = True
+        self.company.save(update_fields=['manager_approval_required'])
+
+        self.client.force_login(self.owner)
+        self.client.post(f'/offer/{self.owned_shift.id}/', {'target_user': self.employee.id})
+        request = ShiftRequest.objects.get(shift=self.owned_shift, accepted_by=self.employee)
+
+        self.client.force_login(self.employee)
+        self.client.post(f'/approve/{request.id}/')
+        request.refresh_from_db()
+        self.owned_shift.refresh_from_db()
+        self.assertTrue(request.recipient_approved)
+        self.assertEqual(request.status, 'pending')
+        self.assertEqual(self.owned_shift.user, self.owner)
+
+        self.client.force_login(manager)
+        response = self.client.get('/')
+        self.assertIn(request, response.context['company_pending_requests'])
+        self.client.post(f'/approve/{request.id}/')
+
+        request.refresh_from_db()
+        self.owned_shift.refresh_from_db()
+        self.assertEqual(request.status, 'approved')
+        self.assertTrue(request.manager_approved)
+        self.assertEqual(self.owned_shift.user, self.employee)
+
+    def test_counter_shift_must_be_future_and_assigned(self):
+        now = timezone.now()
+        invalid_shifts = [
+            Shift.objects.create(
+                user=self.owner,
+                company=self.company,
+                start_time=now + timedelta(days=8),
+                end_time=now + timedelta(days=8, hours=8),
+                status='offered',
+            ),
+            Shift.objects.create(
+                user=self.owner,
+                company=self.company,
+                start_time=now - timedelta(days=2),
+                end_time=now - timedelta(days=2) + timedelta(hours=8),
+                status='assigned',
+            ),
+        ]
+        self.client.force_login(self.owner)
+
+        for counter_shift in invalid_shifts:
+            self.client.post(
+                f'/request/{self.market_shift.id}/',
+                {'offered_shift': counter_shift.id},
+            )
+        self.assertFalse(
+            ShiftRequest.objects.filter(
+                shift=self.market_shift,
+                accepted_by=self.owner,
+            ).exists()
+        )
+
+    def test_counter_shift_selector_includes_all_assigned_shifts(self):
+        now = timezone.now()
+        for day in range(10, 21):
+            Shift.objects.create(
+                user=self.owner,
+                company=self.company,
+                start_time=now + timedelta(days=day, hours=8),
+                end_time=now + timedelta(days=day, hours=16),
+            )
+        self.client.force_login(self.owner)
+
+        response = self.client.get('/?shifts_page=1')
+
+        self.assertEqual(len(response.context['shifts']), 10)
+        self.assertEqual(len(response.context['exchange_shifts']), 12)
+        self.assertContains(response, f'value="{response.context["exchange_shifts"][-1].id}"')
+
+    def test_manager_edit_rejects_pending_requests_atomically(self):
+        self.owner.profile.role = 'manager'
+        self.owner.profile.save(update_fields=['role'])
+        request = ShiftRequest.objects.create(
+            shift=self.owned_shift,
+            offered_by=self.owner,
+            accepted_by=self.employee,
+        )
+        counter_request = ShiftRequest.objects.create(
+            shift=self.market_shift,
+            offered_by=self.employee,
+            accepted_by=self.owner,
+            offered_shift=self.owned_shift,
+        )
+        new_start = timezone.localtime(timezone.now() + timedelta(days=10)).replace(
+            hour=8, minute=0, second=0, microsecond=0,
+        )
+
+        self.client.force_login(self.owner)
+        response = self.client.post(f'/update-shift/{self.owned_shift.id}/', {
+            'employee_id': self.owner.id,
+            'start_time': new_start.strftime('%Y-%m-%dT%H:%M'),
+            'end_time': (new_start + timedelta(hours=8)).strftime('%Y-%m-%dT%H:%M'),
+            'note': 'Updated shift',
+        })
+
+        self.assertEqual(response.status_code, 302)
+        request.refresh_from_db()
+        counter_request.refresh_from_db()
+        self.owned_shift.refresh_from_db()
+        self.assertEqual(request.status, 'rejected')
+        self.assertEqual(counter_request.status, 'rejected')
+        self.assertEqual(self.owned_shift.user, self.owner)
+        self.assertEqual(timezone.localtime(self.owned_shift.start_time), new_start)
+
+    def test_repeated_owner_approval_does_not_duplicate_manager_notification(self):
+        manager = User.objects.create_user(username="manager", password="password123")
+        Profile.objects.create(user=manager, company=self.company, role='manager')
+        self.company.manager_approval_required = True
+        self.company.save(update_fields=['manager_approval_required'])
+        self.market_shift.user = self.owner
+        self.market_shift.save(update_fields=['user'])
+        request = ShiftRequest.objects.create(
+            shift=self.market_shift,
+            offered_by=self.owner,
+            accepted_by=self.employee,
+        )
+        self.client.force_login(self.owner)
+
+        self.client.post(f'/approve/{request.id}/')
+        request.refresh_from_db()
+        first_approval_at = request.owner_approved_at
+        self.client.post(f'/approve/{request.id}/')
+        request.refresh_from_db()
+
+        self.assertTrue(request.owner_approved)
+        self.assertEqual(request.owner_approved_at, first_approval_at)
+        self.assertEqual(
+            Notification.objects.filter(
+                user=manager,
+                title="Žádost čeká na manažera",
+            ).count(),
+            1,
+        )

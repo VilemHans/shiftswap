@@ -72,8 +72,10 @@ class ShiftRequest(models.Model):
         blank=True,
         related_name='counter_requests',
     )
+    direct_offer = models.BooleanField(default=False)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     owner_approved = models.BooleanField(default=False)
+    recipient_approved = models.BooleanField(default=False)
     manager_approved = models.BooleanField(default=False)
     owner_approved_at = models.DateTimeField(null=True, blank=True)
     manager_approved_at = models.DateTimeField(null=True, blank=True)
