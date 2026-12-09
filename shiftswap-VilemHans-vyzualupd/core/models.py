@@ -1,5 +1,9 @@
 from django.db import models
+from django.db.models import Q
 from django.contrib.auth.models import User
+from django.db.models.signals import pre_delete
+from django.dispatch import receiver
+from django.utils import timezone
 
 # Model pro firmu / provozovnu
 class Company(models.Model):
@@ -58,11 +62,13 @@ class Shift(models.Model):
 # Model pro Žádost o výměnu
 class ShiftRequest(models.Model):
     STATUS_CHOICES = (
+        ('cancelled', '\u005Aru\u0161eno'),
         ('pending', 'Čeká na schválení manažerem'),
         ('approved', 'Schváleno'),
         ('rejected', 'Zamítnuto'),
     )
-    shift = models.ForeignKey(Shift, on_delete=models.CASCADE)
+    shift = models.ForeignKey(Shift, on_delete=models.SET_NULL, null=True, blank=True)
+    shift_summary = models.CharField(max_length=255, blank=True)
     offered_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='offered_requests')
     accepted_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='accepted_requests')
     offered_shift = models.ForeignKey(
@@ -91,7 +97,17 @@ class ShiftRequest(models.Model):
         ]
 
     def __str__(self):
-        return f"Žádost o výměnu: {self.shift} -> pro {self.accepted_by.username}"
+        shift_label = self.shift if self.shift_id else (self.shift_summary or 'smazaná směna')
+        return f"Žádost o výměnu: {shift_label} -> pro {self.accepted_by.username}"
+
+
+    def save(self, *args, **kwargs):
+        if not self.shift_summary and self.shift_id:
+            start = timezone.localtime(self.shift.start_time).strftime('%d.%m.%Y %H:%M')
+            end = timezone.localtime(self.shift.end_time).strftime('%H:%M')
+            note = f" ({self.shift.note})" if self.shift.note else ''
+            self.shift_summary = f"{start} – {end}{note}"[:255]
+        super().save(*args, **kwargs)
 
 
 class Notification(models.Model):
@@ -133,3 +149,11 @@ class ShiftSwapLog(models.Model):
         from_name = self.from_user.username if self.from_user else "—"
         to_name = self.to_user.username if self.to_user else "—"
         return f"[{self.created_at.strftime('%d.%m.%Y %H:%M')}] {self.get_action_display()}: {from_name} -> {to_name}"
+
+
+@receiver(pre_delete, sender=Shift)
+def close_pending_requests_before_shift_delete(sender, instance, **kwargs):
+    ShiftRequest.objects.filter(
+        Q(shift=instance) | Q(offered_shift=instance),
+        status='pending',
+    ).update(status='cancelled')

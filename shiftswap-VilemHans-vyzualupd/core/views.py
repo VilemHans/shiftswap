@@ -6,8 +6,8 @@ from django.contrib.auth.forms import AuthenticationForm, PasswordChangeForm
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.core.paginator import Paginator
-from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db import IntegrityError, connection, transaction
+from django.db.models import F, Q
 from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.crypto import get_random_string
@@ -20,7 +20,15 @@ from django.core.validators import validate_email
 import logging
 from datetime import timedelta
 from django.contrib.auth.forms import PasswordResetForm
-from .forms import ShiftCreateForm, has_overlapping_shift, has_rest_violation, has_weekly_limit_violation
+from .forms import (
+    ShiftCreateForm,
+    get_hours_in_period,
+    get_week_start,
+    get_weekly_hours,
+    has_overlapping_shift,
+    has_rest_violation,
+    has_weekly_limit_violation,
+)
 from .models import Company, Position, Profile, Shift, ShiftRequest, ShiftSwapLog, Notification
 
 logger = logging.getLogger(__name__)
@@ -30,11 +38,54 @@ def _get_user_profile(user):
     return getattr(user, 'profile', None)
 
 
+def _is_manager(user):
+    profile = _get_user_profile(user)
+    return bool(
+        user.is_active
+        and profile
+        and profile.is_active
+        and profile.role == 'manager'
+        and (profile.company_id is not None or user.is_superuser)
+    )
+
+
 def _is_manager_for_company(user, company):
     profile = _get_user_profile(user)
-    if not profile or profile.role != 'manager':
+    if not user.is_active or not profile or not profile.is_active or profile.role != 'manager':
         return False
-    return profile.company is None or profile.company == company
+    return profile.company_id == company.id or (profile.company_id is None and user.is_superuser)
+
+
+def _user_belongs_to_company(user, company):
+    profile = _get_user_profile(user)
+    if profile:
+        return profile.is_active and profile.company_id == company.id
+    company_ids = list(Company.objects.order_by('pk').values_list('pk', flat=True)[:2])
+    return len(company_ids) == 1 and company_ids[0] == company.id
+
+
+def _lock_users(*users):
+    user_ids = sorted({user.pk for user in users if user is not None})
+    if user_ids:
+        if connection.vendor == 'sqlite':
+            User.objects.filter(pk__in=user_ids).update(last_login=F('last_login'))
+        list(User.objects.select_for_update().filter(pk__in=user_ids).order_by('pk'))
+        for user in users:
+            if user is not None:
+                user.refresh_from_db()
+
+
+def _lock_sqlite_rows(queryset, field_name):
+    if connection.vendor == 'sqlite':
+        queryset.update(**{field_name: F(field_name)})
+
+
+def _acquire_sqlite_write_lock():
+    """Reserve SQLite's single-writer slot before reading mutable state."""
+    if connection.vendor == 'sqlite':
+        # A no-op UPDATE is still a write statement, so SQLite obtains its
+        # RESERVED lock before this transaction performs any reads.
+        Shift.objects.filter(pk__isnull=True).update(start_time=F('start_time'))
 
 
 def _format_shift_times(shift):
@@ -65,10 +116,16 @@ def _notify(user, title, message):
         return
     Notification.objects.create(user=user, title=title, message=message)
     if user.email:
-        try:
-            send_mail(title, message, settings.DEFAULT_FROM_EMAIL, [user.email], fail_silently=False)
-        except (SMTPException, OSError):
-            logger.exception("Could not email notification to user %s", user.pk)
+        email = user.email
+        user_id = user.pk
+
+        def send_notification_email():
+            try:
+                send_mail(title, message, settings.DEFAULT_FROM_EMAIL, [email], fail_silently=False)
+            except (SMTPException, OSError):
+                logger.exception("Could not email notification to user %s", user_id)
+
+        transaction.on_commit(send_notification_email)
 
 
 def _user_has_position(user, shift):
@@ -91,39 +148,43 @@ def _shift_request_error(user, shift, offered_shift=None):
 
 
 def _finalize_shift_request(shift_request, shift, performed_by):
-    recipient_profile = _get_user_profile(shift_request.accepted_by)
-    if (
-        not shift_request.accepted_by.is_active
-        or (recipient_profile and not recipient_profile.is_active)
-        or (shift_request.direct_offer and not recipient_profile)
-        or (
-            recipient_profile
-            and shift_request.direct_offer
-            and recipient_profile.company_id != shift.company_id
-        )
-        or (
-            recipient_profile
-            and not shift_request.direct_offer
-            and recipient_profile.company_id
-            and recipient_profile.company_id != shift.company_id
-        )
-    ):
-        return "Zaměstnanec již není aktivní nebo nepatří do této provozovny."
-
-    accepted_shift_error = _shift_request_error(
-        shift_request.accepted_by,
-        shift,
-        shift_request.offered_shift,
-    )
-    if accepted_shift_error:
-        return f"Žádost nelze schválit: {accepted_shift_error}"
-
     offered_shift = None
     if shift_request.offered_shift_id:
         offered_shift = get_object_or_404(
             Shift.objects.select_for_update(),
             id=shift_request.offered_shift_id,
         )
+
+    _lock_users(shift_request.offered_by, shift_request.accepted_by)
+    owner_profile = _get_user_profile(shift_request.offered_by)
+    if (
+        shift.user_id != shift_request.offered_by_id
+        or not shift_request.offered_by.is_active
+        or (owner_profile and not owner_profile.is_active)
+        or not _user_belongs_to_company(shift_request.offered_by, shift.company)
+    ):
+        shift_request.status = 'cancelled'
+        shift_request.save(update_fields=['status'])
+        _notify(shift_request.accepted_by, "Žádost uzavřena", "Vlastník nebo dostupnost směny se mezitím změnily.")
+        return "Žádost byla zrušena, protože vlastník směny nebo jeho účet už neodpovídá nabídce."
+    recipient_profile = _get_user_profile(shift_request.accepted_by)
+    if (
+        not shift_request.accepted_by.is_active
+        or (recipient_profile and not recipient_profile.is_active)
+        or (shift_request.direct_offer and not recipient_profile)
+        or not _user_belongs_to_company(shift_request.accepted_by, shift.company)
+    ):
+        return "Zaměstnanec již není aktivní nebo nepatří do této provozovny."
+
+    accepted_shift_error = _shift_request_error(
+        shift_request.accepted_by,
+        shift,
+        offered_shift,
+    )
+    if accepted_shift_error:
+        return f"Žádost nelze schválit: {accepted_shift_error}"
+
+    if offered_shift:
         if (
             offered_shift.user_id != shift_request.accepted_by_id
             or offered_shift.status != 'assigned'
@@ -161,27 +222,29 @@ def _finalize_shift_request(shift_request, shift, performed_by):
         from_user=shift_request.offered_by,
         to_user=shift_request.accepted_by,
     )
-    ShiftRequest.objects.filter(shift=shift, status='pending').exclude(
-        id=shift_request.id
-    ).update(status='rejected')
+    _cancel_pending_shift_requests(
+        shift,
+        "Směna již není dostupná",
+        "O vaší žádosti rozhodla jiná výměna; tato žádost byla uzavřena.",
+    )
     return None
 
 
-def _cancel_pending_shift_requests(shift, title, message):
+def _cancel_pending_shift_requests(shift, title, message, status='rejected'):
     pending = ShiftRequest.objects.filter(
         Q(shift=shift) | Q(offered_shift=shift),
         status='pending',
     ).select_for_update().select_related('accepted_by')
     for shift_request in pending:
         _notify(shift_request.accepted_by, title, message)
-    pending.update(status='rejected')
+    pending.update(status=status)
 
 
 @login_required(login_url='login')
 def dashboard(request):
     now = timezone.now()
     user_profile = _get_user_profile(request.user)
-    is_manager = bool(user_profile and user_profile.role == 'manager')
+    is_manager = _is_manager(request.user)
 
     user_shifts_qs = Shift.objects.filter(user=request.user, end_time__gte=now).order_by('start_time')
     user_shifts_all = list(user_shifts_qs)
@@ -189,13 +252,17 @@ def dashboard(request):
     exchange_shifts = [shift for shift in user_shifts_all if shift.status == 'assigned']
 
     market_shifts_qs = (
-        Shift.objects.filter(status='offered', end_time__gte=now)
+        Shift.objects.filter(status='offered', end_time__gte=now, user__is_active=True)
         .exclude(user=request.user)
         .select_related('user', 'company')
         .order_by('start_time')
     )
     if user_profile and user_profile.company:
         market_shifts_qs = market_shifts_qs.filter(company=user_profile.company)
+    elif not user_profile and Company.objects.count() == 1:
+        market_shifts_qs = market_shifts_qs.filter(company=Company.objects.first())
+    else:
+        market_shifts_qs = market_shifts_qs.none()
 
     date_from = request.GET.get('date_from')
     date_to = request.GET.get('date_to')
@@ -244,8 +311,8 @@ def dashboard(request):
 
     # Odeslané žádosti přihlášeného uživatele (přehled mých žádostí)
     my_sent_requests = ShiftRequest.objects.filter(
-        accepted_by=request.user,
-        direct_offer=False,
+        Q(accepted_by=request.user, direct_offer=False)
+        | Q(offered_by=request.user, direct_offer=True)
     ).select_related('shift', 'shift__user').order_by('-created_at')[:10]
 
     # Manažerská data (zaměstnanci provozovny + čekající výměny v provozovně + log výměn)
@@ -286,28 +353,16 @@ def dashboard(request):
             swap_logs_qs = ShiftSwapLog.objects.select_related('from_user', 'to_user', 'performed_by')
         swap_logs_page = Paginator(swap_logs_qs, 10).get_page(request.GET.get('logs_page'))
 
-    week_start = (timezone.localtime(now) - timedelta(days=timezone.localtime(now).weekday())).replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
-    week_end = week_start + timedelta(days=7)
+    week_start = get_week_start(now)
     month_start = timezone.localtime(now).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     next_month = (month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
-    weekly_hours = sum(
-        (s.end_time - s.start_time).total_seconds() / 3600
-        for s in Shift.objects.filter(user=request.user, start_time__gte=week_start, start_time__lt=week_end)
-    )
-    monthly_hours = sum(
-        (s.end_time - s.start_time).total_seconds() / 3600
-        for s in Shift.objects.filter(user=request.user, start_time__gte=month_start, start_time__lt=next_month)
-    )
+    weekly_hours = get_weekly_hours(request.user, week_start)
+    monthly_hours = get_hours_in_period(request.user, month_start, next_month)
     notifications = Notification.objects.filter(user=request.user, is_read=False).order_by('-created_at')[:10]
     if is_manager and user_profile and user_profile.company:
         employee_hours = []
         for emp in company_employees:
-            hours = sum(
-                (s.end_time - s.start_time).total_seconds() / 3600
-                for s in Shift.objects.filter(user=emp, company=user_profile.company, start_time__gte=month_start, start_time__lt=next_month)
-            )
+            hours = get_hours_in_period(emp, month_start, next_month, company=user_profile.company)
             employee_hours.append((emp, round(hours, 1)))
         company_shifts = Shift.objects.filter(company=user_profile.company, end_time__gte=now).select_related('user', 'position').order_by('start_time')[:50]
     else:
@@ -357,8 +412,7 @@ def calendar_events(request):
 
     user_profile = _get_user_profile(request.user)
     manager_calendar = bool(
-        user_profile
-        and user_profile.role == 'manager'
+        _is_manager(request.user)
         and request.GET.get('all') == '1'
     )
     user_shifts_qs = Shift.objects.filter(user=request.user).order_by('start_time')
@@ -379,13 +433,17 @@ def calendar_events(request):
     user_shifts = list(user_shifts_qs)
 
     market_shifts_qs = (
-        Shift.objects.filter(status='offered', end_time__gte=now)
+        Shift.objects.filter(status='offered', end_time__gte=now, user__is_active=True)
         .exclude(user=request.user)
         .select_related('user', 'company')
         .order_by('start_time')
     )
     if user_profile and user_profile.company:
         market_shifts_qs = market_shifts_qs.filter(company=user_profile.company)
+    elif not user_profile and Company.objects.count() == 1:
+        market_shifts_qs = market_shifts_qs.filter(company=Company.objects.first())
+    else:
+        market_shifts_qs = market_shifts_qs.none()
     if start_dt and end_dt:
         market_shifts_qs = market_shifts_qs.filter(start_time__lt=end_dt, end_time__gt=start_dt)
 
@@ -468,7 +526,7 @@ def calendar_events(request):
 @require_POST
 def move_calendar_shift(request, shift_id):
     profile = _get_user_profile(request.user)
-    if not profile or profile.role != 'manager':
+    if not _is_manager(request.user):
         return JsonResponse({'error': 'Úpravy kalendáře jsou povoleny pouze manažerům.'}, status=403)
 
     start_time = _parse_iso_param(request.POST.get('start'))
@@ -477,10 +535,13 @@ def move_calendar_shift(request, shift_id):
         return JsonResponse({'error': 'Neplatný čas směny.'}, status=400)
 
     with transaction.atomic():
+        _acquire_sqlite_write_lock()
         shifts = Shift.objects.select_for_update()
         if profile.company:
             shifts = shifts.filter(company=profile.company)
+        _lock_sqlite_rows(shifts.filter(pk=shift_id), 'start_time')
         shift = get_object_or_404(shifts, id=shift_id)
+        _lock_users(shift.user)
         error = None
         if has_overlapping_shift(shift.user, start_time, end_time, exclude_shift_id=shift.id):
             error = "Čas směny se překrývá s jinou směnou zaměstnance."
@@ -512,6 +573,7 @@ def move_calendar_shift(request, shift_id):
 @require_POST
 def offer_shift(request, shift_id):
     with transaction.atomic():
+        _acquire_sqlite_write_lock()
         shift = get_object_or_404(Shift.objects.select_for_update(), id=shift_id, user=request.user)
         if shift.end_time < timezone.now():
             messages.error(request, "Nelze nabídnout již proběhlou směnu.")
@@ -569,10 +631,16 @@ def offer_shift(request, shift_id):
 @require_POST
 def cancel_offer(request, shift_id):
     with transaction.atomic():
+        _acquire_sqlite_write_lock()
         shift = get_object_or_404(Shift.objects.select_for_update(), id=shift_id, user=request.user, status='offered')
         shift.status = 'assigned'
         shift.save()
-        ShiftRequest.objects.filter(shift=shift, status='pending').delete()
+        _cancel_pending_shift_requests(
+            shift,
+            "Nab\u00eddka sta\u017eena",
+            "Vlastn\u00edk st\u00e1hl nab\u00eddku sm\u011bny; va\u0161e \u010dekaj\u00edc\u00ed \u017e\u00e1dost byla uzav\u0159ena.",
+            status='cancelled',
+        )
         _log_shift_action(shift, 'cancelled_offer', performed_by=request.user, from_user=request.user)
     messages.info(request, "Nabídka směny byla stažena z burzy.")
     return redirect('dashboard')
@@ -580,18 +648,46 @@ def cancel_offer(request, shift_id):
 
 @login_required(login_url='login')
 @require_POST
-def request_shift(request, shift_id):
-    user_profile = _get_user_profile(request.user)
+def cancel_direct_offer(request, request_id):
     with transaction.atomic():
+        _acquire_sqlite_write_lock()
+        shift_request = get_object_or_404(
+            ShiftRequest.objects.select_for_update().select_related('accepted_by'),
+            id=request_id,
+            offered_by=request.user,
+            direct_offer=True,
+            status='pending',
+        )
+        shift_request.status = 'cancelled'
+        shift_request.save(update_fields=['status'])
+        _notify(
+            shift_request.accepted_by,
+            "Přímá nabídka stažena",
+            f"{request.user.get_full_name() or request.user.username} stáhl přímou nabídku směny.",
+        )
+    messages.info(request, "Přímá nabídka směny byla stažena.")
+    return redirect('dashboard')
+
+
+@login_required(login_url='login')
+@require_POST
+def request_shift(request, shift_id):
+    with transaction.atomic():
+        _acquire_sqlite_write_lock()
         shift = get_object_or_404(Shift.objects.select_for_update(), id=shift_id, status='offered')
         if shift.user == request.user:
+            return redirect('dashboard')
+
+        owner_profile = _get_user_profile(shift.user)
+        if not shift.user.is_active or (owner_profile and not owner_profile.is_active):
+            messages.error(request, "Tato nabídka už není dostupná.")
             return redirect('dashboard')
 
         if shift.end_time < timezone.now():
             messages.error(request, "Nelze žádat o již proběhlou směnu.")
             return redirect('dashboard')
 
-        if user_profile and user_profile.company and shift.company != user_profile.company:
+        if not _user_belongs_to_company(request.user, shift.company):
             messages.error(request, "Nelze žádat o směnu z jiné provozovny.")
             return redirect('dashboard')
 
@@ -636,12 +732,20 @@ def request_shift(request, shift_id):
 @login_required(login_url='login')
 @require_POST
 def cancel_request(request, shift_id):
-    shift = get_object_or_404(Shift, id=shift_id)
-    ShiftRequest.objects.filter(
-        shift=shift,
-        accepted_by=request.user,
-        status='pending'
-    ).delete()
+    with transaction.atomic():
+        _acquire_sqlite_write_lock()
+        shift = get_object_or_404(Shift, id=shift_id)
+        cancelled_count = ShiftRequest.objects.filter(
+            shift=shift,
+            accepted_by=request.user,
+            status='pending'
+        ).update(status='cancelled')
+        if cancelled_count:
+            _notify(
+                shift.user,
+                "Žádost o směnu stažena",
+                f"{request.user.get_full_name() or request.user.username} stáhl žádost o vaši směnu.",
+            )
     messages.info(request, "Vaše žádost o směnu byla zrušena.")
     return redirect('dashboard')
 
@@ -650,6 +754,7 @@ def cancel_request(request, shift_id):
 @require_POST
 def approve_request(request, request_id):
     with transaction.atomic():
+        _acquire_sqlite_write_lock()
         shift_request = get_object_or_404(
             ShiftRequest.objects.select_for_update().select_related('shift', 'offered_by', 'accepted_by', 'offered_shift'),
             id=request_id,
@@ -685,8 +790,11 @@ def approve_request(request, request_id):
                 if company.manager_approval_required:
                     manager = User.objects.filter(
                         profile__role='manager',
-                        profile__company=company,
+                        profile__is_active=True,
                         is_active=True,
+                    ).filter(
+                        Q(profile__company=company)
+                        | Q(is_superuser=True, profile__company__isnull=True)
                     ).first()
                     _notify(manager, "Přímá nabídka čeká na schválení", "Kolega nabídku přijal; je potřeba finální schválení manažera.")
                     messages.success(request, "Nabídka přijata; čeká na finální schválení manažera.")
@@ -714,8 +822,11 @@ def approve_request(request, request_id):
                 shift_request.save(update_fields=['owner_approved', 'owner_approved_at'])
                 manager = User.objects.filter(
                     profile__role='manager',
-                    profile__company=company,
+                    profile__is_active=True,
                     is_active=True,
+                ).filter(
+                    Q(profile__company=company)
+                    | Q(is_superuser=True, profile__company__isnull=True)
                 ).first()
                 _notify(
                     manager,
@@ -748,6 +859,7 @@ def approve_request(request, request_id):
 @require_POST
 def reject_request(request, request_id):
     with transaction.atomic():
+        _acquire_sqlite_write_lock()
         shift_request = get_object_or_404(
             ShiftRequest.objects.select_for_update().select_related('shift', 'offered_by', 'accepted_by'),
             id=request_id,
@@ -784,30 +896,49 @@ def reject_request(request, request_id):
 @require_POST
 def create_shift(request):
     user_profile = _get_user_profile(request.user)
-    if not (user_profile and user_profile.role == 'manager'):
+    if not _is_manager(request.user):
         messages.error(request, "Směny může vytvářet pouze manažer.")
         return redirect('dashboard')
-    form = ShiftCreateForm(request.POST, manager_profile=user_profile)
-    if form.is_valid():
-        created_shift = form.save()
-        _log_shift_action(created_shift, 'created', performed_by=request.user, to_user=created_shift.user)
-        _notify(created_shift.user, "Nová naplánovaná směna", "Manažer vám přiřadil novou směnu.")
-        messages.success(request, f"Nová směna byla přiřazena zaměstnanci {created_shift.user.username}.")
-    else:
-        for error_list in form.errors.values():
-            for err in error_list:
-                messages.error(request, err)
+    try:
+        employee_id = int(request.POST.get('employee_id', ''))
+    except (TypeError, ValueError):
+        employee_id = None
+    with transaction.atomic():
+        _acquire_sqlite_write_lock()
+        if employee_id:
+            _lock_sqlite_rows(User.objects.filter(pk=employee_id), 'last_login')
+        employee = User.objects.filter(pk=employee_id).first() if employee_id else None
+        _lock_users(employee)
+        form = ShiftCreateForm(request.POST, manager_profile=user_profile)
+        if form.is_valid():
+            created_shift = form.save()
+            _log_shift_action(created_shift, 'created', performed_by=request.user, to_user=created_shift.user)
+            _notify(created_shift.user, "Nová naplánovaná směna", "Manažer vám přiřadil novou směnu.")
+            messages.success(request, f"Nová směna byla přiřazena zaměstnanci {created_shift.user.username}.")
+        else:
+            for error_list in form.errors.values():
+                for err in error_list:
+                    messages.error(request, err)
+                    break
                 break
-            break
     return redirect('dashboard')
 
 
 @login_required(login_url='login')
 @require_POST
 def update_shift(request, shift_id):
+    profile = _get_user_profile(request.user)
+    if not _is_manager(request.user):
+        messages.error(request, "Nemáte oprávnění upravit tuto směnu.")
+        return redirect('dashboard')
+    shifts = Shift.objects.filter(pk=shift_id)
+    if profile.company:
+        shifts = shifts.filter(company=profile.company)
     with transaction.atomic():
+        _acquire_sqlite_write_lock()
+        _lock_sqlite_rows(shifts, 'start_time')
         shift = get_object_or_404(
-            Shift.objects.select_for_update().select_related('company', 'user'),
+            shifts.select_for_update().select_related('company', 'user'),
             id=shift_id,
         )
         if not _is_manager_for_company(request.user, shift.company):
@@ -821,6 +952,7 @@ def update_shift(request, shift_id):
             return redirect('dashboard')
 
         target = get_object_or_404(User, id=request.POST.get('employee_id'))
+        _lock_users(shift.user, target)
         target_profile = _get_user_profile(target)
         if (
             not target.is_active
@@ -834,6 +966,7 @@ def update_shift(request, shift_id):
         position_id = request.POST.get('position') or None
         if position_id:
             position = get_object_or_404(Position, id=position_id, company=shift.company)
+            position_id = position.pk
             if not target_profile.positions.filter(id=position.id).exists():
                 messages.error(request, "Zaměstnanec nemá kvalifikaci pro vybranou pozici.")
                 return redirect('dashboard')
@@ -880,6 +1013,7 @@ def update_shift(request, shift_id):
 @require_POST
 def delete_shift(request, shift_id):
     with transaction.atomic():
+        _acquire_sqlite_write_lock()
         shift = get_object_or_404(
             Shift.objects.select_for_update().select_related('company', 'user'),
             id=shift_id,
@@ -952,7 +1086,7 @@ def manage_employee(request, user_id):
     manager_profile = _get_user_profile(request.user)
     target = get_object_or_404(User, id=user_id)
     target_profile = _get_user_profile(target)
-    if not manager_profile or manager_profile.role != 'manager' or not target_profile or (
+    if not _is_manager(request.user) or not manager_profile or not target_profile or (
         manager_profile.company and target_profile.company_id != manager_profile.company_id
     ):
         messages.error(request, "Nemáte oprávnění spravovat tohoto zaměstnance.")
@@ -960,12 +1094,29 @@ def manage_employee(request, user_id):
     if target_profile.role != 'employee' or (target == request.user and request.POST.get('is_active') != '1'):
         messages.error(request, "Tento účet nelze upravit jako zaměstnanecký účet.")
         return redirect('dashboard')
-    target_profile.is_active = request.POST.get('is_active') == '1'
-    target_profile.save(update_fields=['is_active'])
-    target.is_active = target_profile.is_active
-    target.save(update_fields=['is_active'])
-    position_ids = request.POST.getlist('positions')
-    target_profile.positions.set(Position.objects.filter(company=target_profile.company, id__in=position_ids))
+    is_active = request.POST.get('is_active') == '1'
+    with transaction.atomic():
+        _acquire_sqlite_write_lock()
+        target_profile.is_active = is_active
+        target_profile.save(update_fields=['is_active'])
+        target.is_active = is_active
+        target.save(update_fields=['is_active'])
+        if not is_active:
+            Shift.objects.filter(user=target, status='offered').update(status='assigned')
+            requests = list(ShiftRequest.objects.select_for_update().filter(
+                Q(offered_by=target) | Q(accepted_by=target) | Q(offered_shift__user=target),
+                status='pending',
+            ).select_related('offered_by', 'accepted_by'))
+            for shift_request in requests:
+                shift_request.status = 'cancelled'
+                shift_request.save(update_fields=['status'])
+                counterpart = (
+                    shift_request.accepted_by if shift_request.offered_by_id == target.id
+                    else shift_request.offered_by
+                )
+                _notify(counterpart, "Žádost uzavřena", "Žádost byla uzavřena kvůli deaktivaci zaměstnance.")
+        position_ids = request.POST.getlist('positions')
+        target_profile.positions.set(Position.objects.filter(company=target_profile.company, id__in=position_ids))
     messages.success(request, "Nastavení zaměstnance bylo aktualizováno.")
     return redirect('dashboard')
 
@@ -974,8 +1125,8 @@ def manage_employee(request, user_id):
 @require_POST
 def create_employee(request):
     manager_profile = _get_user_profile(request.user)
-    if not manager_profile or manager_profile.role != 'manager':
-        messages.error(request, "Zaměstnance může vytvářet pouze manažer.")
+    if not _is_manager(request.user) or not manager_profile or not manager_profile.company:
+        messages.error(request, "Zaměstnance může vytvářet pouze manažer přiřazený k provozovně.")
         return redirect('dashboard')
     username = (request.POST.get('username') or '').strip()
     email = (request.POST.get('email') or '').strip()
@@ -1027,13 +1178,15 @@ def create_employee(request):
 def create_position(request):
     profile = _get_user_profile(request.user)
     name = (request.POST.get('name') or '').strip()
-    if not profile or profile.role != 'manager' or not profile.company:
+    if not _is_manager(request.user) or not profile or not profile.company:
         messages.error(request, "Pozice může spravovat pouze manažer přiřazený k provozovně.")
         return redirect('dashboard')
     if not name:
         messages.error(request, "Zadejte název pozice.")
     else:
-        position, created = Position.objects.get_or_create(company=profile.company, name=name)
+        with transaction.atomic():
+            _acquire_sqlite_write_lock()
+            position, created = Position.objects.get_or_create(company=profile.company, name=name)
         messages.success(request, "Pozice byla přidána." if created else "Tato pozice již existuje.")
     return redirect('dashboard')
 
@@ -1042,11 +1195,13 @@ def create_position(request):
 @require_POST
 def delete_position(request, position_id):
     profile = _get_user_profile(request.user)
-    if not profile or profile.role != 'manager' or not profile.company:
+    if not _is_manager(request.user) or not profile or not profile.company:
         messages.error(request, "Pozice může spravovat pouze manažer přiřazený k provozovně.")
         return redirect('dashboard')
-    position = get_object_or_404(Position, id=position_id, company=profile.company)
-    position.delete()
+    with transaction.atomic():
+        _acquire_sqlite_write_lock()
+        position = get_object_or_404(Position, id=position_id, company=profile.company)
+        position.delete()
     messages.success(request, "Pozice byla odstraněna.")
     return redirect('dashboard')
 
@@ -1055,7 +1210,7 @@ def delete_position(request, position_id):
 @require_POST
 def update_company_settings(request):
     profile = _get_user_profile(request.user)
-    if not profile or profile.role != 'manager' or not profile.company:
+    if not _is_manager(request.user) or not profile or not profile.company:
         messages.error(request, "Nastavení provozovny může měnit pouze její manažer.")
         return redirect('dashboard')
     try:
@@ -1067,11 +1222,13 @@ def update_company_settings(request):
     if not 0 <= min_rest <= 24 or not 1 <= max_weekly <= 168:
         messages.error(request, "Odpočinek musí být 0–24 hodin a týdenní limit 1–168 hodin.")
         return redirect('dashboard')
-    company = profile.company
-    company.manager_approval_required = request.POST.get('manager_approval_required') == 'on'
-    company.minimum_rest_hours = min_rest
-    company.maximum_weekly_hours = max_weekly
-    company.save(update_fields=['manager_approval_required', 'minimum_rest_hours', 'maximum_weekly_hours'])
+    with transaction.atomic():
+        _acquire_sqlite_write_lock()
+        company = Company.objects.select_for_update().get(pk=profile.company_id)
+        company.manager_approval_required = request.POST.get('manager_approval_required') == 'on'
+        company.minimum_rest_hours = min_rest
+        company.maximum_weekly_hours = max_weekly
+        company.save(update_fields=['manager_approval_required', 'minimum_rest_hours', 'maximum_weekly_hours'])
     messages.success(request, "Nastavení provozovny bylo uloženo.")
     return redirect('dashboard')
 

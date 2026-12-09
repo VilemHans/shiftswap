@@ -499,15 +499,20 @@
                     {% for req in my_sent_requests %}
                         <div class="p-3 sm:px-5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition">
                             <div>
-                                <span class="font-semibold text-slate-900 dark:text-white">{{ req.shift.start_time|date:"d.m.Y H:i" }} – {{ req.shift.end_time|date:"H:i" }}</span>
-                                <span class="text-slate-500 dark:text-slate-400">od</span>
-                                <span class="font-medium text-slate-700 dark:text-slate-300">{{ req.shift.user.username }}</span>
-                                {% if req.shift.note %}
+                                <span class="font-semibold text-slate-900 dark:text-white">{% if req.shift %}{{ req.shift.start_time|date:"d.m.Y H:i" }} – {{ req.shift.end_time|date:"H:i" }}{% else %}{{ req.shift_summary }}{% endif %}</span>
+                                {% if req.direct_offer %}
+                                    <span class="text-slate-500 dark:text-slate-400">pro</span>
+                                    <span class="font-medium text-slate-700 dark:text-slate-300">{{ req.accepted_by.username }}</span>
+                                {% else %}
+                                    <span class="text-slate-500 dark:text-slate-400">od</span>
+                                    <span class="font-medium text-slate-700 dark:text-slate-300">{% if req.shift %}{{ req.shift.user.username }}{% else %}{{ req.offered_by.username }}{% endif %}</span>
+                                {% endif %}
+                                {% if req.shift and req.shift.note %}
                                     <span class="text-slate-400 dark:text-slate-500">({{ req.shift.note }})</span>
                                 {% endif %}
                             </div>
                             <div>
-                                {% if req.status == 'pending' %}
+                                {% if req.status == 'pending' and req.shift %}
                                     <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                                         <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
                                         Čeká na schválení
@@ -517,10 +522,27 @@
                                         <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
                                         Schváleno
                                     </span>
+                                {% elif req.status == 'cancelled' %}
+                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                        Zru&#353;eno
+                                    </span>
                                 {% else %}
                                     <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
                                         Zamítnuto
                                     </span>
+                                {% endif %}
+                                {% if req.status == 'pending' %}
+                                    {% if req.direct_offer %}
+                                        <form method="post" action="{% url 'cancel_direct_offer' req.id %}" class="inline">
+                                            {% csrf_token %}
+                                            <button type="submit" class="ml-2 underline">Stáhnout nabídku</button>
+                                        </form>
+                                    {% else %}
+                                        <form method="post" action="{% url 'cancel_request' req.shift.id %}" class="inline">
+                                            {% csrf_token %}
+                                            <button type="submit" class="ml-2 underline">Zrušit žádost</button>
+                                        </form>
+                                    {% endif %}
                                 {% endif %}
                             </div>
                         </div>

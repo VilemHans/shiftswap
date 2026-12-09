@@ -2,7 +2,7 @@ from django import forms
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.utils import timezone
-from datetime import timedelta
+from datetime import timedelta, timezone as datetime_timezone
 from .models import Company, Position, Shift
 
 
@@ -38,25 +38,55 @@ def has_rest_violation(user, start_time, end_time, exclude_shift_id=None, minimu
     return False
 
 
-def get_weekly_hours(user, week_start, exclude_shift_id=None):
-    week_end = week_start + timedelta(days=7)
-    qs = Shift.objects.filter(user=user, start_time__gte=week_start, start_time__lt=week_end)
+def get_week_start(value):
+    local_value = timezone.localtime(value)
+    monday = (local_value - timedelta(days=local_value.weekday())).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return timezone.make_aware(monday.replace(tzinfo=None), timezone.get_current_timezone())
+
+
+def _elapsed_hours(start_time, end_time):
+    return (
+        end_time.astimezone(datetime_timezone.utc) - start_time.astimezone(datetime_timezone.utc)
+    ).total_seconds() / 3600
+
+
+def get_hours_in_period(user, period_start, period_end, exclude_shift_id=None, company=None):
+    qs = Shift.objects.filter(
+        user=user,
+        start_time__lt=period_end,
+        end_time__gt=period_start,
+    )
+    if company is not None:
+        qs = qs.filter(company=company)
     if exclude_shift_id:
         qs = qs.exclude(id=exclude_shift_id)
-    return sum((shift.end_time - shift.start_time).total_seconds() / 3600 for shift in qs)
+    return sum(
+        _elapsed_hours(max(shift.start_time, period_start), min(shift.end_time, period_end))
+        for shift in qs
+    )
+
+
+def get_weekly_hours(user, week_start, exclude_shift_id=None):
+    return get_hours_in_period(user, week_start, week_start + timedelta(days=7), exclude_shift_id)
 
 
 def has_weekly_limit_violation(user, start_time, end_time, exclude_shift_id=None):
     profile = getattr(user, 'profile', None)
     company = profile.company if profile and profile.company else Company.objects.first()
     maximum = company.maximum_weekly_hours if company else 40
-    week_start = (timezone.localtime(start_time) - timedelta(days=timezone.localtime(start_time).weekday())).replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
-    week_start = timezone.make_aware(week_start.replace(tzinfo=None), timezone.get_current_timezone())
-    existing = get_weekly_hours(user, week_start, exclude_shift_id)
-    proposed = (end_time - start_time).total_seconds() / 3600
-    return existing + proposed > maximum
+    week_start = get_week_start(start_time)
+    last_week_start = get_week_start(end_time - timedelta(microseconds=1))
+    while week_start <= last_week_start:
+        week_end = week_start + timedelta(days=7)
+        proposed_start = max(start_time, week_start)
+        proposed_end = min(end_time, week_end)
+        proposed_hours = _elapsed_hours(proposed_start, proposed_end)
+        if get_weekly_hours(user, week_start, exclude_shift_id) + proposed_hours > maximum:
+            return True
+        week_start = week_end
+    return False
 
 
 class ShiftCreateForm(forms.ModelForm):

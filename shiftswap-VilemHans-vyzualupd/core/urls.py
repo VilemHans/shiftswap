@@ -7,6 +7,7 @@ urlpatterns = [
     path('api/calendar-events/<int:shift_id>/move/', views.move_calendar_shift, name='move_calendar_shift'),
     path('offer/<int:shift_id>/', views.offer_shift, name='offer_shift'),
     path('cancel-offer/<int:shift_id>/', views.cancel_offer, name='cancel_offer'),
+    path('cancel-direct-offer/<int:request_id>/', views.cancel_direct_offer, name='cancel_direct_offer'),
     path('request/<int:shift_id>/', views.request_shift, name='request_shift'),
     path('cancel-request/<int:shift_id>/', views.cancel_request, name='cancel_request'),
     path('approve/<int:request_id>/', views.approve_request, name='approve_request'),
