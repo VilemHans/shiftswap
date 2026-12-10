@@ -246,7 +246,7 @@
                 </div>
                 {% endfor %}
             </div>
-            {% include "core/partials/_pagination.html" with page_obj=swap_logs param_name="logs_page" anchor="section-manager" %}
+            {% include "core/partials/_pagination.html" with page_obj=swap_logs param_name="logs_page" query_prefix=logs_query_prefix anchor="section-manager" %}
         {% else %}
             <p class="text-xs text-slate-500 dark:text-slate-400">Zatím nebyly zaznamenány žádné výměny ani změny směn.</p>
         {% endif %}

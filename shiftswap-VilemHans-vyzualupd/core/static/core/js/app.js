@@ -304,13 +304,13 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // Keyboard navigation (ESC = close modals/drawer, M = open menu)
     document.addEventListener('keydown', function(event) {
-        if (['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) return;
+        if (['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName) || event.target.isContentEditable) return;
 
         if (event.key === 'Escape') {
             if (isDrawerOpen) closeDrawer();
             closeShiftModal();
             closeConfirmModal();
-        } else if ((event.key === 'm' || event.key === 'M') && !isDrawerOpen) {
+        } else if ((event.key === 'm' || event.key === 'M') && !event.ctrlKey && !event.metaKey && !event.altKey && !isDrawerOpen) {
             openDrawer();
         }
     });

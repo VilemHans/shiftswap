@@ -11,7 +11,7 @@ from django.db.models import F, Q
 from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.crypto import get_random_string
-from django.utils.dateparse import parse_datetime
+from django.utils.dateparse import parse_date, parse_datetime
 from django.views.decorators.http import require_POST
 from django.core.mail import send_mail
 from smtplib import SMTPException
@@ -264,16 +264,17 @@ def dashboard(request):
     else:
         market_shifts_qs = market_shifts_qs.none()
 
-    date_from = request.GET.get('date_from')
-    date_to = request.GET.get('date_to')
-    position_id = request.GET.get('position')
+    date_from = parse_date(request.GET.get('date_from') or '')
+    date_to = parse_date(request.GET.get('date_to') or '')
+    raw_position_id = request.GET.get('position')
+    position_id = _parse_int(raw_position_id) if raw_position_id else None
     hide_conflicts = request.GET.get('hide_conflicts') == '1'
     if date_from:
         market_shifts_qs = market_shifts_qs.filter(start_time__date__gte=date_from)
     if date_to:
         market_shifts_qs = market_shifts_qs.filter(start_time__date__lte=date_to)
-    if position_id:
-        market_shifts_qs = market_shifts_qs.filter(position_id=position_id)
+    if raw_position_id:
+        market_shifts_qs = market_shifts_qs.filter(position_id=position_id) if position_id is not None else market_shifts_qs.none()
 
     if hide_conflicts:
         market_candidates = [
@@ -372,9 +373,11 @@ def dashboard(request):
     return render(request, 'core/dashboard.html', {
         'shifts': shifts_page,
         'shifts_total': shifts_page.paginator.count,
+        'shifts_query_prefix': _pagination_query_prefix(request.GET, 'shifts_page'),
         'exchange_shifts': exchange_shifts,
         'market_shifts': market_page,
         'market_total': market_page.paginator.count,
+        'market_query_prefix': _pagination_query_prefix(request.GET, 'market_page'),
         'user_requested_shift_ids': user_requested_shift_ids,
         'pending_requests': pending_requests,
         'incoming_direct_offers': incoming_direct_offers,
@@ -385,6 +388,7 @@ def dashboard(request):
         'colleagues': colleagues,
         'company_pending_requests': company_pending_requests,
         'swap_logs': swap_logs_page,
+        'logs_query_prefix': _pagination_query_prefix(request.GET, 'logs_page'),
         'positions': positions,
         'notifications': notifications,
         'weekly_hours': round(weekly_hours, 1),
@@ -393,6 +397,20 @@ def dashboard(request):
         'company_shifts': company_shifts,
         'manager_company': manager_company,
     })
+
+
+def _parse_int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _pagination_query_prefix(query_dict, param_name):
+    params = query_dict.copy()
+    params.pop(param_name, None)
+    encoded = params.urlencode()
+    return f"{encoded}&" if encoded else ""
 
 
 def _parse_iso_param(value):
@@ -420,13 +438,16 @@ def calendar_events(request):
         user_shifts_qs = Shift.objects.select_related('user', 'position', 'company').order_by('start_time')
         if user_profile.company:
             user_shifts_qs = user_shifts_qs.filter(company=user_profile.company)
-        employee_id = request.GET.get('employee')
-        if employee_id:
-            employee_exists = User.objects.filter(
-                id=employee_id,
-                profile__company=user_profile.company,
-            ).exists()
-            user_shifts_qs = user_shifts_qs.filter(user_id=employee_id) if employee_exists else user_shifts_qs.none()
+        raw_employee_id = request.GET.get('employee')
+        if raw_employee_id:
+            employee_id = _parse_int(raw_employee_id)
+            if employee_id is None:
+                user_shifts_qs = user_shifts_qs.none()
+            else:
+                employee_qs = User.objects.filter(id=employee_id)
+                if user_profile.company:
+                    employee_qs = employee_qs.filter(profile__company=user_profile.company)
+                user_shifts_qs = user_shifts_qs.filter(user_id=employee_id) if employee_qs.exists() else user_shifts_qs.none()
     if start_dt and end_dt:
         user_shifts_qs = user_shifts_qs.filter(start_time__lt=end_dt, end_time__gt=start_dt)
 
@@ -713,7 +734,7 @@ def request_shift(request, shift_id):
             return redirect('dashboard')
 
         try:
-            ShiftRequest.objects.get_or_create(
+            _, created = ShiftRequest.objects.get_or_create(
                 shift=shift,
                 offered_by=shift.user,
                 accepted_by=request.user,
@@ -721,6 +742,8 @@ def request_shift(request, shift_id):
                 status='pending',
             )
         except IntegrityError:
+            created = False
+        if not created:
             messages.info(request, "Žádost o tuto směnu již byla odeslána.")
             return redirect('dashboard')
 
@@ -951,7 +974,11 @@ def update_shift(request, shift_id):
             messages.error(request, "Neplatný časový rozsah směny.")
             return redirect('dashboard')
 
-        target = get_object_or_404(User, id=request.POST.get('employee_id'))
+        target_id = _parse_int(request.POST.get('employee_id'))
+        if target_id is None:
+            messages.error(request, "Vyberte platného zaměstnance.")
+            return redirect('dashboard')
+        target = get_object_or_404(User, id=target_id)
         _lock_users(shift.user, target)
         target_profile = _get_user_profile(target)
         if (
@@ -963,9 +990,14 @@ def update_shift(request, shift_id):
             messages.error(request, "Zaměstnanec musí být aktivní a z této provozovny.")
             return redirect('dashboard')
 
-        position_id = request.POST.get('position') or None
-        if position_id:
-            position = get_object_or_404(Position, id=position_id, company=shift.company)
+        raw_position_id = request.POST.get('position') or None
+        position_id = None
+        if raw_position_id:
+            parsed_position_id = _parse_int(raw_position_id)
+            if parsed_position_id is None:
+                messages.error(request, "Vybraná pozice neexistuje.")
+                return redirect('dashboard')
+            position = get_object_or_404(Position, id=parsed_position_id, company=shift.company)
             position_id = position.pk
             if not target_profile.positions.filter(id=position.id).exists():
                 messages.error(request, "Zaměstnanec nemá kvalifikaci pro vybranou pozici.")

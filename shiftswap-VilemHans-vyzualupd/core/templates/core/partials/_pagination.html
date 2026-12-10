@@ -3,13 +3,13 @@
     <span>Strana {{ page_obj.number }} z {{ page_obj.paginator.num_pages }}</span>
     <div class="flex items-center gap-1.5">
         {% if page_obj.has_previous %}
-            <a href="?{{ param_name }}={{ page_obj.previous_page_number }}{% if anchor %}#{{ anchor }}{% endif %}"
+            <a href="?{{ query_prefix }}{{ param_name }}={{ page_obj.previous_page_number }}{% if anchor %}#{{ anchor }}{% endif %}"
                class="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-medium transition">
                 ← Předchozí
             </a>
         {% endif %}
         {% if page_obj.has_next %}
-            <a href="?{{ param_name }}={{ page_obj.next_page_number }}{% if anchor %}#{{ anchor }}{% endif %}"
+            <a href="?{{ query_prefix }}{{ param_name }}={{ page_obj.next_page_number }}{% if anchor %}#{{ anchor }}{% endif %}"
                class="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-medium transition">
                 Další →
             </a>

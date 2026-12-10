@@ -280,7 +280,7 @@
                             </div>
                         {% endfor %}
                     </div>
-                    {% include "core/partials/_pagination.html" with page_obj=shifts param_name="shifts_page" anchor="moje-smeny" %}
+                    {% include "core/partials/_pagination.html" with page_obj=shifts param_name="shifts_page" query_prefix=shifts_query_prefix anchor="moje-smeny" %}
                 {% else %}
                     <div class="p-8 text-center">
                         <div class="w-10 h-10 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 flex items-center justify-center mx-auto mb-2">
@@ -417,7 +417,7 @@
                             </div>
                         {% endfor %}
                     </div>
-                    {% include "core/partials/_pagination.html" with page_obj=market_shifts param_name="market_page" anchor="burza" %}
+                    {% include "core/partials/_pagination.html" with page_obj=market_shifts param_name="market_page" query_prefix=market_query_prefix anchor="burza" %}
                 {% else %}
                     <div class="p-8 text-center">
                         <div class="w-10 h-10 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 flex items-center justify-center mx-auto mb-2">

@@ -756,3 +756,75 @@ class ShiftRequestRegressionTests(TestCase):
             ).count(),
             1,
         )
+
+    def test_dashboard_and_calendar_ignore_invalid_filter_params(self):
+        self.client.force_login(self.owner)
+
+        dashboard_response = self.client.get(
+            '/',
+            {'date_from': 'not-a-date', 'date_to': 'also-bad', 'position': 'abc'},
+        )
+        self.assertEqual(dashboard_response.status_code, 200)
+
+        manager = User.objects.create_user(username="cal_manager", password="password123")
+        Profile.objects.create(user=manager, company=self.company, role='manager')
+        self.client.force_login(manager)
+        calendar_response = self.client.get(
+            '/api/calendar-events/',
+            {'all': '1', 'employee': 'abc'},
+        )
+        self.assertEqual(calendar_response.status_code, 200)
+        self.assertEqual(calendar_response.json(), [])
+
+    def test_update_shift_rejects_invalid_employee_or_position_without_500(self):
+        new_start = timezone.localtime(timezone.now() + timedelta(days=10)).replace(
+            hour=8, minute=0, second=0, microsecond=0,
+        )
+        self.client.force_login(self.owner)
+
+        bad_emp = self.client.post(f'/update-shift/{self.owned_shift.id}/', {
+            'employee_id': 'abc',
+            'start_time': new_start.strftime('%Y-%m-%dT%H:%M'),
+            'end_time': (new_start + timedelta(hours=8)).strftime('%Y-%m-%dT%H:%M'),
+        })
+        self.assertEqual(bad_emp.status_code, 302)
+
+        bad_pos = self.client.post(f'/update-shift/{self.owned_shift.id}/', {
+            'employee_id': self.owner.id,
+            'position': 'abc',
+            'start_time': new_start.strftime('%Y-%m-%dT%H:%M'),
+            'end_time': (new_start + timedelta(hours=8)).strftime('%Y-%m-%dT%H:%M'),
+        })
+        self.assertEqual(bad_pos.status_code, 302)
+
+    def test_duplicate_request_shift_does_not_duplicate_notification(self):
+        self.client.force_login(self.owner)
+
+        self.client.post(f'/request/{self.market_shift.id}/')
+        self.client.post(f'/request/{self.market_shift.id}/')
+
+        self.assertEqual(
+            Notification.objects.filter(
+                user=self.employee,
+                title="Nová žádost o směnu",
+            ).count(),
+            1,
+        )
+
+    def test_market_pagination_preserves_active_filters(self):
+        base_start = timezone.localtime(timezone.now() + timedelta(days=2)).replace(
+            hour=9, minute=0, second=0, microsecond=0,
+        )
+        for idx in range(11):
+            Shift.objects.create(
+                user=self.employee,
+                company=self.company,
+                start_time=base_start + timedelta(days=idx),
+                end_time=base_start + timedelta(days=idx, hours=4),
+                status='offered',
+            )
+
+        self.client.force_login(self.owner)
+        response = self.client.get('/', {'hide_conflicts': '1', 'market_page': '1'})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '?hide_conflicts=1&amp;market_page=2#burza')
