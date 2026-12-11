@@ -352,6 +352,11 @@ document.addEventListener('DOMContentLoaded', function() {
     if (calendarEl && typeof FullCalendar !== 'undefined') {
         const eventsUrl = calendarEl.dataset.eventsUrl || '/api/calendar-events/';
         const isManagerCalendar = calendarEl.dataset.managerCalendar === 'true';
+        if (isManagerCalendar) {
+            const calendarSection = calendarEl.closest('#section-calendar');
+            const sectionStack = calendarSection && calendarSection.parentElement;
+            if (sectionStack) sectionStack.prepend(calendarSection);
+        }
         const moveUrlTemplate = calendarEl.dataset.moveUrlTemplate;
         const employeeFilter = document.getElementById('calendarEmployeeFilter');
         const moveShift = async function(info) {
