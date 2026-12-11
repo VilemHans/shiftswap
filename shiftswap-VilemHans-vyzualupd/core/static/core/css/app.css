@@ -178,6 +178,24 @@ html:not(.dark) #themeIconMoon { display: block !important; }
 .fc .fc-daygrid-day-frame {
     min-height: 7rem;
 }
+.fc .fc-timegrid-event,
+.fc .fc-timegrid-event .fc-event-main,
+.fc .fc-timegrid-event .fc-event-main-frame {
+    min-width: 0;
+    overflow: hidden;
+}
+.fc .calendar-week-time {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: clip;
+    white-space: nowrap;
+    font-size: 0.68rem;
+    font-variant-numeric: tabular-nums;
+}
+.fc .fc-timegrid-slot-minor {
+    border-top-style: solid !important;
+}
 .fc .calendar-event-content {
     display: flex;
     align-items: center;
