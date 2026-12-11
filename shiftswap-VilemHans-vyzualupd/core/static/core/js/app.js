@@ -389,6 +389,9 @@ document.addEventListener('DOMContentLoaded', function() {
             timeZone: 'local',
             firstDay: 1,
             height: 'auto',
+            fixedWeekCount: false,
+            dayMaxEvents: 3,
+            moreLinkClick: 'popover',
             headerToolbar: {
                 left: 'prev,next today',
                 center: 'title',
@@ -441,6 +444,25 @@ document.addEventListener('DOMContentLoaded', function() {
                 hour: '2-digit',
                 minute: '2-digit',
                 hour12: false
+            },
+            eventContent: function(arg) {
+                if (arg.view.type !== 'dayGridMonth') {
+                    return `${arg.timeText} ${arg.event.title}`.trim();
+                }
+                const content = document.createElement('span');
+                content.className = 'calendar-event-content';
+                const time = document.createElement('time');
+                time.className = 'calendar-event-time';
+                time.dateTime = arg.event.start ? arg.event.start.toISOString() : '';
+                time.textContent = arg.event.start
+                    ? new Intl.DateTimeFormat('cs-CZ', {hour: '2-digit', minute: '2-digit', hour12: false}).format(arg.event.start)
+                    : '';
+                const title = document.createElement('span');
+                title.className = 'calendar-event-title';
+                title.textContent = arg.event.title;
+                title.title = arg.event.title;
+                content.append(time, title);
+                return {domNodes: [content]};
             },
             displayEventEnd: true,
             eventClick: function(info) {
