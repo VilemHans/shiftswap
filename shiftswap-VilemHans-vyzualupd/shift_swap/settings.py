@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 
 import os
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
 from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -88,15 +89,40 @@ WSGI_APPLICATION = 'shift_swap.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
-        'OPTIONS': {
-            'timeout': 20,
+database_url = os.environ.get('DATABASE_URL', '').strip()
+if database_url:
+    parsed_database_url = urlparse(database_url)
+    if parsed_database_url.scheme not in ('postgres', 'postgresql') or not parsed_database_url.hostname:
+        raise ImproperlyConfigured('DATABASE_URL must be a PostgreSQL connection URL.')
+
+    database_query = parse_qs(parsed_database_url.query)
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': unquote(parsed_database_url.path.lstrip('/')),
+            'USER': unquote(parsed_database_url.username or ''),
+            'PASSWORD': unquote(parsed_database_url.password or ''),
+            'HOST': parsed_database_url.hostname,
+            'PORT': parsed_database_url.port or 5432,
+            'CONN_MAX_AGE': int(os.environ.get('DB_CONN_MAX_AGE', '60')),
+            'OPTIONS': {
+                'sslmode': database_query.get('sslmode', ['require'])[0],
+                **({'sslrootcert': unquote(database_query['sslrootcert'][0])} if 'sslrootcert' in database_query else {}),
+            },
         },
     }
-}
+elif DEBUG:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+            'OPTIONS': {
+                'timeout': 20,
+            },
+        }
+    }
+else:
+    raise ImproperlyConfigured('Set DATABASE_URL to a persistent PostgreSQL database for production.')
 
 
 # Password validation
@@ -154,3 +180,4 @@ EMAIL_BACKEND = (
     if EMAIL_HOST
     else 'django.core.mail.backends.console.EmailBackend'
 )
+
