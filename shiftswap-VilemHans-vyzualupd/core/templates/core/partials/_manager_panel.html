@@ -61,6 +61,12 @@
     </form>
 
     {% if manager_company %}
+    <details class="manager-collapsible">
+        <summary>
+            <span class="manager-collapsible-icon">⚙</span>
+            <span><strong>Nastavení provozovny</strong><small>Pracovní pozice, odpočinek a limity hodin</small></span>
+            <span class="manager-collapsible-toggle">Upravit</span>
+        </summary>
     <div class="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 grid lg:grid-cols-2 gap-5">
         <div>
             <h3 class="text-xs font-semibold mb-2">Pracovní pozice</h3>
@@ -94,6 +100,7 @@
             <button class="px-3 py-1.5 rounded bg-slate-900 text-white">Uložit pravidla</button>
         </form>
     </div>
+    </details>
     {% endif %}
 
     {% if company_pending_requests %}
@@ -127,6 +134,14 @@
         </div>
     </div>
     {% endif %}
+
+    <details class="manager-collapsible manager-advanced">
+        <summary>
+            <span class="manager-collapsible-icon">☷</span>
+            <span><strong>Další správa týmu</strong><small>Úpravy směn, zaměstnanci, odpracované hodiny a historie</small></span>
+            <span class="manager-collapsible-toggle">Zobrazit</span>
+        </summary>
+        <div class="manager-collapsible-body">
 
     {% if company_shifts %}
     <div class="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800">
@@ -251,5 +266,7 @@
             <p class="text-xs text-slate-500 dark:text-slate-400">Zatím nebyly zaznamenány žádné výměny ani změny směn.</p>
         {% endif %}
     </div>
+        </div>
+    </details>
 </section>
 {% endif %}
