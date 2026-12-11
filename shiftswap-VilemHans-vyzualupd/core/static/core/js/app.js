@@ -403,6 +403,7 @@ document.addEventListener('DOMContentLoaded', function() {
             eventStartEditable: isManagerCalendar,
             eventDurationEditable: isManagerCalendar,
             events: async function(fetchInfo) {
+                const viewType = calendarInstance.view.type;
                 const url = new URL(eventsUrl, window.location.origin);
                 if (isManagerCalendar) {
                     url.searchParams.set('all', '1');
