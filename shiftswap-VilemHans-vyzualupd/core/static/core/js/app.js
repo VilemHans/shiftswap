@@ -449,7 +449,14 @@ document.addEventListener('DOMContentLoaded', function() {
             },
             eventContent: function(arg) {
                 if (arg.view.type !== 'dayGridMonth') {
-                    return `${arg.timeText} ${arg.event.title}`.trim();
+                    const time = document.createElement('time');
+                    time.className = 'calendar-week-time';
+                    time.textContent = arg.timeText.split(/\s+[–-]\s+/)[0] || arg.timeText;
+                    const formatDateTime = value => value
+                        ? new Intl.DateTimeFormat('cs-CZ', {dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Prague'}).format(value)
+                        : '';
+                    time.title = `${arg.event.title} · ${formatDateTime(arg.event.start)}–${formatDateTime(arg.event.end)}`;
+                    return {domNodes: [time]};
                 }
                 const content = document.createElement('span');
                 content.className = 'calendar-event-content';
