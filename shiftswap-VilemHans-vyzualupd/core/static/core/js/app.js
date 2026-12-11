@@ -391,6 +391,7 @@ document.addEventListener('DOMContentLoaded', function() {
             firstDay: 1,
             height: 'auto',
             slotEventOverlap: false,
+            allDaySlot: false,
             fixedWeekCount: false,
             dayMaxEvents: 3,
             moreLinkClick: 'popover',
@@ -422,7 +423,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (!response.ok) throw new Error(`Kalendář se nepodařilo načíst (${response.status}).`);
                 const events = await response.json();
                 if (!Array.isArray(events)) throw new Error('Server vrátil neplatná data kalendáře.');
-                return fetchInfo.view.type === 'dayGridMonth'
+                return viewType === 'dayGridMonth'
                     ? events.flatMap(splitMultiDayCalendarEvent)
                     : events;
             },
@@ -449,14 +450,21 @@ document.addEventListener('DOMContentLoaded', function() {
             },
             eventContent: function(arg) {
                 if (arg.view.type !== 'dayGridMonth') {
+                    const content = document.createElement('span');
+                    content.className = 'calendar-week-content';
                     const time = document.createElement('time');
                     time.className = 'calendar-week-time';
-                    time.textContent = arg.timeText.split(/\s+[–-]\s+/)[0] || arg.timeText;
+                    time.textContent = arg.timeText.split(/\\s+[–-]\\s+/)[0] || arg.timeText;
                     const formatDateTime = value => value
                         ? new Intl.DateTimeFormat('cs-CZ', {dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Prague'}).format(value)
                         : '';
-                    time.title = `${arg.event.title} · ${formatDateTime(arg.event.start)}–${formatDateTime(arg.event.end)}`;
-                    return {domNodes: [time]};
+                    content.title = `${arg.event.title} · ${formatDateTime(arg.event.start)}–${formatDateTime(arg.event.end)}`;
+                    const title = document.createElement('span');
+                    title.className = 'calendar-week-title';
+                    title.textContent = arg.event.title;
+                    content.append(time, title);
+                    return {domNodes: [content]};
+
                 }
                 const content = document.createElement('span');
                 content.className = 'calendar-event-content';
