@@ -230,6 +230,14 @@ html:not(.dark) #themeIconMoon { display: block !important; }
     font-variant-numeric: tabular-nums;
     font-weight: 700;
 }
+.fc .calendar-overnight-time {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: 0.68rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+}
 .fc .calendar-event-title {
     display: block;
     min-width: 0;
