@@ -218,8 +218,7 @@ function openShiftModal(eventObj) {
 }
 
 function formatCalendarDateTime(date) {
-    const pad = value => String(value).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    return luxon.DateTime.fromJSDate(date, {zone: 'Europe/Prague'}).toISO({suppressMilliseconds: true});
 }
 
 function splitMultiDayCalendarEvent(event) {
@@ -232,8 +231,10 @@ function splitMultiDayCalendarEvent(event) {
     const segments = [];
     let segmentStart = start;
     while (segmentStart < end) {
-        const nextMidnight = new Date(segmentStart);
-        nextMidnight.setHours(24, 0, 0, 0);
+        const nextMidnight = luxon.DateTime.fromJSDate(segmentStart, {zone: 'Europe/Prague'})
+            .plus({days: 1})
+            .startOf('day')
+            .toJSDate();
         const segmentEnd = end < nextMidnight ? end : nextMidnight;
         segments.push({
             ...event,
@@ -386,9 +387,10 @@ document.addEventListener('DOMContentLoaded', function() {
         calendarInstance = new FullCalendar.Calendar(calendarEl, {
             initialView: 'dayGridMonth',
             locale: 'cs',
-            timeZone: 'local',
+            timeZone: 'Europe/Prague',
             firstDay: 1,
             height: 'auto',
+            slotEventOverlap: false,
             fixedWeekCount: false,
             dayMaxEvents: 3,
             moreLinkClick: 'popover',
@@ -455,7 +457,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 time.className = 'calendar-event-time';
                 time.dateTime = arg.event.start ? arg.event.start.toISOString() : '';
                 time.textContent = arg.event.start
-                    ? new Intl.DateTimeFormat('cs-CZ', {hour: '2-digit', minute: '2-digit', hour12: false}).format(arg.event.start)
+                    ? new Intl.DateTimeFormat('cs-CZ', {hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Europe/Prague'}).format(arg.event.start)
                     : '';
                 const title = document.createElement('span');
                 title.className = 'calendar-event-title';
