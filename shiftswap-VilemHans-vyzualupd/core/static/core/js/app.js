@@ -246,7 +246,11 @@ function splitMultiDayCalendarEvent(event) {
             end: formatCalendarDateTime(segmentEnd),
             extendedProps: {
                 ...(event.extendedProps || {}),
-                overnightSegment: crossesMidnight
+                overnightSegment: crossesMidnight,
+                overnightFirstSegment: crossesMidnight && segments.length === 0,
+                overnightLastSegment: crossesMidnight && segmentEnd.getTime() === end.getTime(),
+                overnightStartTime: startsOn.toFormat('HH:mm'),
+                overnightEndTime: endsOn.toFormat('HH:mm')
             },
             editable: false,
             startEditable: false,
@@ -475,14 +479,19 @@ document.addEventListener('DOMContentLoaded', function() {
 
                 }
                 if (arg.event.extendedProps.overnightSegment) {
-                    const timeRange = document.createElement('time');
-                    timeRange.className = 'calendar-overnight-time';
-                    const formatTime = value => value
-                        ? new Intl.DateTimeFormat('cs-CZ', {hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Europe/Prague'}).format(value)
-                        : '';
-                    timeRange.textContent = `${formatTime(arg.event.start)}–${formatTime(arg.event.end)}`;
-                    timeRange.title = arg.event.title;
-                    return {domNodes: [timeRange]};
+                    const label = document.createElement('span');
+                    label.title = arg.event.title;
+                    if (arg.event.extendedProps.overnightFirstSegment) {
+                        label.className = 'calendar-overnight-time';
+                        label.textContent = `${arg.event.extendedProps.overnightStartTime}–${arg.event.extendedProps.overnightEndTime}`;
+                    } else {
+                        label.className = 'calendar-overnight-continuation';
+                        label.textContent = arg.event.extendedProps.overnightLastSegment
+                            ? `↳ do ${arg.event.extendedProps.overnightEndTime}`
+                            : '↳ pokračuje';
+                    }
+                    return {domNodes: [label]};
+
                 }
                 const content = document.createElement('span');
                 content.className = 'calendar-event-content';
