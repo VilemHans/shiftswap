@@ -229,6 +229,9 @@ function splitMultiDayCalendarEvent(event) {
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return [event];
 
     const segments = [];
+    const startsOn = luxon.DateTime.fromJSDate(start, {zone: 'Europe/Prague'});
+    const endsOn = luxon.DateTime.fromJSDate(end, {zone: 'Europe/Prague'});
+    const crossesMidnight = !startsOn.hasSame(endsOn, 'day');
     let segmentStart = start;
     while (segmentStart < end) {
         const nextMidnight = luxon.DateTime.fromJSDate(segmentStart, {zone: 'Europe/Prague'})
@@ -241,6 +244,10 @@ function splitMultiDayCalendarEvent(event) {
             id: `${event.id}-day-${segments.length}`,
             start: formatCalendarDateTime(segmentStart),
             end: formatCalendarDateTime(segmentEnd),
+            extendedProps: {
+                ...(event.extendedProps || {}),
+                overnightSegment: crossesMidnight
+            },
             editable: false,
             startEditable: false,
             durationEditable: false
@@ -466,6 +473,16 @@ document.addEventListener('DOMContentLoaded', function() {
                     content.append(time, title);
                     return {domNodes: [content]};
 
+                }
+                if (arg.event.extendedProps.overnightSegment) {
+                    const timeRange = document.createElement('time');
+                    timeRange.className = 'calendar-overnight-time';
+                    const formatTime = value => value
+                        ? new Intl.DateTimeFormat('cs-CZ', {hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Europe/Prague'}).format(value)
+                        : '';
+                    timeRange.textContent = `${formatTime(arg.event.start)}–${formatTime(arg.event.end)}`;
+                    timeRange.title = arg.event.title;
+                    return {domNodes: [timeRange]};
                 }
                 const content = document.createElement('span');
                 content.className = 'calendar-event-content';
