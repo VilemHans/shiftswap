@@ -465,16 +465,29 @@ document.addEventListener('DOMContentLoaded', function() {
                     content.className = 'calendar-week-content';
                     const time = document.createElement('time');
                     time.className = 'calendar-week-time';
-                    const timeRange = arg.timeText.match(/(\d{2}:\d{2})\D+(\d{2}:\d{2})/);
-                    time.textContent = timeRange ? `${timeRange[1]}–${timeRange[2]}` : arg.timeText;
                     const formatDateTime = value => value
                         ? new Intl.DateTimeFormat('cs-CZ', {dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Prague'}).format(value)
                         : '';
+                    const formatTime = value => value
+                        ? new Intl.DateTimeFormat('cs-CZ', {hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Europe/Prague'}).format(value)
+                        : '';
+                    const overnight = arg.event.start && arg.event.end &&
+                        !luxon.DateTime.fromJSDate(arg.event.start, {zone: 'Europe/Prague'})
+                            .hasSame(luxon.DateTime.fromJSDate(arg.event.end, {zone: 'Europe/Prague'}), 'day');
+                    if (overnight && !arg.isStart) {
+                        time.textContent = arg.isEnd ? `↳ do ${formatTime(arg.event.end)}` : '↳ pokračuje';
+                    } else if (overnight) {
+                        time.textContent = `${formatTime(arg.event.start)}–${formatTime(arg.event.end)}`;
+                    } else {
+                        const timeRange = arg.timeText.match(/(\d{2}:\d{2})\D+(\d{2}:\d{2})/);
+                        time.textContent = timeRange ? `${timeRange[1]}–${timeRange[2]}` : arg.timeText;
+                    }
                     content.title = `${arg.event.title} · ${formatDateTime(arg.event.start)}–${formatDateTime(arg.event.end)}`;
                     const title = document.createElement('span');
                     title.className = 'calendar-week-title';
                     title.textContent = arg.event.title;
-                    content.append(time, title);
+                    content.append(time);
+                    if (!overnight || arg.isStart) content.append(title);
                     return {domNodes: [content]};
 
                 }
