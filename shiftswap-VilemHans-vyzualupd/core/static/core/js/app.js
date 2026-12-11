@@ -97,7 +97,11 @@ function switchView(viewName) {
     });
 
     document.querySelectorAll('.quick-pill').forEach(pill => {
-        if (pill.getAttribute('data-pill-view') === viewName) {
+        const isCurrentView = pill.getAttribute('data-pill-view') === viewName;
+        pill.classList.toggle('is-active', isCurrentView);
+        if (isCurrentView) pill.setAttribute('aria-current', 'page');
+        else pill.removeAttribute('aria-current');
+        if (isCurrentView) {
             pill.classList.add('text-slate-900', 'dark:text-white', 'bg-white', 'dark:bg-slate-700', 'shadow-2xs', 'font-semibold');
             pill.classList.remove('text-slate-600', 'dark:text-slate-400');
         } else {
@@ -126,6 +130,13 @@ function switchView(viewName) {
             calendarInstance.refetchEvents();
         });
     }
+}
+
+function focusManagerShiftForm() {
+    const employeeField = document.getElementById('managerEmployee');
+    if (!employeeField) return;
+    employeeField.scrollIntoView({behavior: 'smooth', block: 'center'});
+    window.setTimeout(() => employeeField.focus({preventScroll: true}), 350);
 }
 
 function getCsrfToken() {
@@ -417,11 +428,11 @@ document.addEventListener('DOMContentLoaded', function() {
             timeZone: 'Europe/Prague',
             firstDay: 1,
             height: 'auto',
-            slotEventOverlap: false,
-            allDaySlot: false,
             fixedWeekCount: false,
             dayMaxEvents: 3,
             moreLinkClick: 'popover',
+            slotEventOverlap: false,
+            allDaySlot: false,
             headerToolbar: {
                 left: 'prev,next today',
                 center: 'title',
@@ -491,7 +502,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     const eventProps = arg.event.extendedProps;
                     const overnight = Boolean(eventProps.calendarOvernight);
                     const startsThisSegment = arg.isStart || arg.timeText.startsWith(eventProps.calendarStartTime || '');
-                    const endsThisSegment = arg.isEnd || arg.timeText.includes(eventProps.calendarEndTime || '\\u0000');
+                    const endsThisSegment = arg.isEnd || arg.timeText.includes(eventProps.calendarEndTime || '\u0000');
                     if (overnight && !startsThisSegment) {
                         time.textContent = endsThisSegment ? `↳ do ${eventProps.calendarEndTime}` : '↳ pokračuje';
                     } else if (overnight) {
@@ -507,7 +518,6 @@ document.addEventListener('DOMContentLoaded', function() {
                     content.append(time);
                     if (!overnight || startsThisSegment) content.append(title);
                     return {domNodes: [content]};
-
                 }
                 if (arg.event.extendedProps.overnightSegment) {
                     const label = document.createElement('span');
@@ -522,7 +532,6 @@ document.addEventListener('DOMContentLoaded', function() {
                             : '↳ pokračuje';
                     }
                     return {domNodes: [label]};
-
                 }
                 const content = document.createElement('span');
                 content.className = 'calendar-event-content';
@@ -571,4 +580,3 @@ document.addEventListener('DOMContentLoaded', function() {
         switchView(initialView);
     }
 });
-
