@@ -12,7 +12,7 @@
     {% include "core/partials/_navbar.html" %}
     {% include "core/partials/_drawer.html" %}
 
-    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <main id="dashboardMain" class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
 
         {% if messages %}
         <div class="mb-6 space-y-2">
@@ -37,14 +37,38 @@
         </div>
         {% endif %}
 
-        <div class="mb-4 grid grid-cols-1 md:grid-cols-3 gap-3">
+        <section class="dashboard-welcome" aria-labelledby="dashboardWelcomeTitle">
+            <div class="dashboard-welcome-copy">
+                <span class="dashboard-eyebrow">{% if is_manager %}Přehled provozovny{% else %}Přehled směn{% endif %}</span>
+                <h1 id="dashboardWelcomeTitle">Dobrý den, {{ request.user.first_name|default:request.user.username }}</h1>
+                <p>{% if is_manager %}Spravujte směny týmu, schvalujte výměny a mějte provoz pod kontrolou.{% else %}Najděte své směny, požádejte o výměnu nebo si prohlédněte celý rozvrh.{% endif %}</p>
+            </div>
+            <div class="dashboard-welcome-actions">
+                {% if is_manager %}
+                <button type="button" class="dashboard-action-primary bg-indigo-600 text-white border border-transparent" onclick="focusManagerShiftForm()">＋ Nová směna</button>
+                <button type="button" class="dashboard-action-secondary bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700" onclick="switchView('calendar')">Otevřít kalendář</button>
+                {% else %}
+                <button type="button" class="dashboard-action-primary bg-indigo-600 text-white border border-transparent" onclick="switchView('shifts')">Moje směny</button>
+                <button type="button" class="dashboard-action-secondary bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700" onclick="switchView('market')">Najít směnu</button>
+                {% endif %}
+            </div>
+        </section>
+
+        <nav class="dashboard-mobile-nav" aria-label="Rychlá navigace">
+            <button type="button" class="quick-pill is-active bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="all" onclick="switchView('all')">Přehled</button>
+            <button type="button" class="quick-pill bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="shifts" onclick="switchView('shifts')">Moje směny</button>
+            <button type="button" class="quick-pill bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="market" onclick="switchView('market')">Burza směn</button>
+            <button type="button" class="quick-pill bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="calendar" onclick="switchView('calendar')">Kalendář</button>
+        </nav>
+
+        <div class="dashboard-stats mb-5 grid grid-cols-1 md:grid-cols-3 gap-3">
             <div class="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs">
-                <span class="text-slate-500">Naplánováno tento týden:</span>
-                <strong class="ml-1 text-slate-900 dark:text-white">{{ weekly_hours }} h</strong>
+                <span class="dashboard-stat-label">Naplánováno tento týden</span>
+                <strong class="dashboard-stat-value">{{ weekly_hours }} <small>hodin</small></strong>
             </div>
             <div class="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs">
-                <span class="text-slate-500">Naplánováno tento měsíc:</span>
-                <strong class="ml-1 text-slate-900 dark:text-white">{{ monthly_hours }} h</strong>
+                <span class="dashboard-stat-label">Naplánováno tento měsíc</span>
+                <strong class="dashboard-stat-value">{{ monthly_hours }} <small>hodin</small></strong>
             </div>
             {% if notifications %}
             <div class="p-3 rounded-lg bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 text-xs">
@@ -62,7 +86,7 @@
             {% endif %}
         </div>
 
-        <details class="mb-4 p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+        <details class="dashboard-profile mb-5 p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
           <summary class="text-xs font-semibold cursor-pointer mb-2">Můj profil a konto</summary>
           <form method="post" action="{% url 'update_profile' %}" class="grid sm:grid-cols-4 gap-2">
             {% csrf_token %}
