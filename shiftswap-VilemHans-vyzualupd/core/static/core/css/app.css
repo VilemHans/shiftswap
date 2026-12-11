@@ -4,6 +4,75 @@ body {
     -moz-osx-font-smoothing: grayscale;
 }
 
+/* Make controls read as controls, including compact text-only actions. */
+button { cursor: pointer; }
+button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 3px solid rgb(99 102 241 / 0.35);
+    outline-offset: 2px;
+}
+button:not([class*="bg-"]):not([class*="border"]):not([aria-label]) {
+    border-radius: 0.375rem;
+    transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+button.text-rose-600:hover, button.text-rose-600:focus-visible {
+    background: rgb(244 63 94 / 0.1);
+    color: #be123c;
+}
+button.underline, button[class*="ml-2 underline"] {
+    padding: 0.35rem 0.55rem;
+    background: #eef2ff;
+    color: #4338ca;
+    text-decoration: none;
+    font-weight: 600;
+}
+button.underline:hover, button[class*="ml-2 underline"]:hover { background: #e0e7ff; }
+.dark button.underline, .dark button[class*="ml-2 underline"] {
+    background: rgb(49 46 129 / 0.45);
+    color: #c7d2fe;
+}
+.dark button.underline:hover, .dark button[class*="ml-2 underline"]:hover { background: rgb(67 56 202 / 0.5); }
+
+/* Give the manager workspace clear, scannable sections instead of one long card. */
+#section-manager {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+}
+#section-manager > * {
+    background-color: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 0.75rem;
+    margin-bottom: 1rem;
+    box-shadow: 0 1px 3px rgb(15 23 42 / 0.06);
+}
+#section-manager > div:first-child { margin-bottom: 1rem; }
+#section-manager > form,
+#section-manager > div { padding: 1.25rem; }
+.dark #section-manager > * {
+    background-color: #0f172a;
+    border-color: #334155;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
+}
+#section-manager h3,
+#section-manager > div > strong,
+#section-manager > div > div > strong {
+    display: block;
+    color: #1e293b;
+    font-size: 0.8125rem;
+    margin-bottom: 0.65rem;
+}
+.dark #section-manager h3,
+.dark #section-manager > div > strong,
+.dark #section-manager > div > div > strong { color: #f1f5f9; }
+#section-manager input:not([type="checkbox"]),
+#section-manager select {
+    min-height: 2.4rem;
+}
+#section-manager button[type="submit"] {
+    min-height: 2.35rem;
+    font-weight: 600;
+}
+
 /* Utilities used by templates but absent from the checked-in Tailwind build. */
 .backdrop-blur-xs { backdrop-filter: blur(4px); }
 .col-span-2 { grid-column: span 2 / span 2; }
@@ -233,3 +302,4 @@ html:not(.dark) .fc .fc-day-today {
 .dark ::-webkit-scrollbar-thumb:hover {
     background: #475569;
 }
+
