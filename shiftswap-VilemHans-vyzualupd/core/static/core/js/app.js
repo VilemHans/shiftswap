@@ -123,6 +123,7 @@ function switchView(viewName) {
     if ((viewName === 'calendar' || viewName === 'all') && calendarInstance) {
         requestAnimationFrame(() => {
             calendarInstance.updateSize();
+            calendarInstance.refetchEvents();
         });
     }
 }
@@ -401,7 +402,7 @@ document.addEventListener('DOMContentLoaded', function() {
             editable: isManagerCalendar,
             eventStartEditable: isManagerCalendar,
             eventDurationEditable: isManagerCalendar,
-            events: function(fetchInfo, successCallback, failureCallback) {
+            events: async function(fetchInfo) {
                 const url = new URL(eventsUrl, window.location.origin);
                 if (isManagerCalendar) {
                     url.searchParams.set('all', '1');
@@ -411,19 +412,29 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
                 url.searchParams.set('start', fetchInfo.startStr);
                 url.searchParams.set('end', fetchInfo.endStr);
-                fetch(url, {credentials: 'same-origin'})
-                    .then(response => {
-                        if (!response.ok) throw new Error('Kalendář se nepodařilo načíst.');
-                        return response.json();
-                    })
-                    .then(events => {
-                        if (fetchInfo.view.type !== 'dayGridMonth') {
-                            successCallback(events);
-                            return;
-                        }
-                        successCallback(events.flatMap(splitMultiDayCalendarEvent));
-                    })
-                    .catch(failureCallback);
+                const response = await fetch(url, {credentials: 'same-origin'});
+                if (!response.ok) throw new Error(`Kalendář se nepodařilo načíst (${response.status}).`);
+                const events = await response.json();
+                if (!Array.isArray(events)) throw new Error('Server vrátil neplatná data kalendáře.');
+                return fetchInfo.view.type === 'dayGridMonth'
+                    ? events.flatMap(splitMultiDayCalendarEvent)
+                    : events;
+            },
+            eventSourceFailure: function(error) {
+                console.error('Načtení kalendáře selhalo:', error);
+                let message = calendarEl.querySelector('[data-calendar-error]');
+                if (!message) {
+                    message = document.createElement('p');
+                    message.dataset.calendarError = 'true';
+                    message.setAttribute('role', 'alert');
+                    message.className = 'mb-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200';
+                    calendarEl.prepend(message);
+                }
+                message.textContent = `Kalendář se nepodařilo načíst: ${error.message || 'zkontrolujte připojení a zkuste to znovu.'}`;
+            },
+            eventSourceSuccess: function() {
+                const message = calendarEl.querySelector('[data-calendar-error]');
+                if (message) message.remove();
             },
             eventTimeFormat: {
                 hour: '2-digit',
