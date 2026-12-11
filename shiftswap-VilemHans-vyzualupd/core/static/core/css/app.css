@@ -247,7 +247,8 @@ html:not(.dark) #themeIconMoon { display: block !important; }
     }
 }
 .fc-theme-standard td, .fc-theme-standard th {
-    border-color: #f1f5f9;
+    border-color: #dbe3ee;
+    border-width: 1px;
 }
 .fc .fc-col-header-cell-cushion {
     font-weight: 600;
@@ -300,7 +301,8 @@ html:not(.dark) .fc .fc-day-today {
 }
 .dark .fc-theme-standard td,
 .dark .fc-theme-standard th {
-    border-color: #334155 !important;
+    border-color: #3b4b63 !important;
+    border-width: 1px !important;
 }
 .dark .fc .fc-scrollgrid {
     border-color: #334155 !important;
