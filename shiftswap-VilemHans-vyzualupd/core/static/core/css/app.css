@@ -31,6 +31,20 @@ button.underline:hover, button[class*="ml-2 underline"]:hover { background: #e0e
     color: #c7d2fe;
 }
 .dark button.underline:hover, .dark button[class*="ml-2 underline"]:hover { background: rgb(67 56 202 / 0.5); }
+.dark button.bg-slate-900,
+.dark #section-manager button.bg-slate-900 {
+    background-color: #4f46e5;
+    border-color: #6366f1;
+    color: #fff;
+}
+.dark button.bg-slate-900:hover,
+.dark #section-manager button.bg-slate-900:hover { background-color: #6366f1; }
+.dark button:not([class*="bg-"]):not([class*="border"]):not([class*="text-rose"]):not([aria-label]) {
+    background-color: #1e293b;
+    border: 1px solid #475569;
+    color: #e2e8f0;
+    padding: 0.35rem 0.55rem;
+}
 
 /* Give the manager workspace clear, scannable sections instead of one long card. */
 #section-manager {
@@ -152,6 +166,18 @@ html:not(.dark) #themeIconMoon { display: block !important; }
     border-color: #0f172a !important;
     color: #ffffff !important;
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.15);
+}
+.fc .fc-button-primary:focus-visible {
+    outline: 3px solid rgb(99 102 241 / 0.45);
+    outline-offset: 2px;
+}
+.fc .fc-daygrid-event {
+    white-space: normal;
+}
+.fc .fc-daygrid-event .fc-event-time,
+.fc .fc-daygrid-event .fc-event-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 .fc .fc-event {
     border-radius: 4px;
