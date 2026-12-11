@@ -1,4 +1,4 @@
-﻿# ShiftSwap
+# ShiftSwap
 
 ## Local development
 
@@ -22,6 +22,17 @@ Before starting the application, set these environment variables:
 - `DJANGO_ALLOWED_HOSTS`: comma-separated hostnames serving the application,
   for example `shifts.example.com`.
 - `DJANGO_DEBUG`: leave unset or set it to `False`.
+- `DATABASE_URL`: a PostgreSQL connection URL. Keep the Supabase database
+  password in the hosting provider's secret environment settings, never in Git.
+- `DB_CONN_MAX_AGE` (optional): persistent connection lifetime in seconds;
+  defaults to `60`.
 
-The application refuses to start in production mode if the secret key or host
-list is missing, and rejects `*` in the production host list.
+For Supabase, use the direct connection when the hosting network supports IPv6,
+or the Supavisor session pooler from an IPv4-only host. Keep `sslmode=require`
+in the URL. After configuring the URL, run `python manage.py migrate` against
+that database before starting the app. Local debug mode continues to use
+`db.sqlite3` when `DATABASE_URL` is unset.
+
+The application refuses to start in production mode if the secret key, host
+list, or database URL is missing, and rejects `*` in the production host list.
+
