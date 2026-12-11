@@ -22,12 +22,12 @@
     </script>
 
     <link rel="stylesheet" href="{% static 'core/css/tailwind.css' %}">
-    <link rel="stylesheet" href="{% static 'core/css/app.css' %}?v=calendar-design-20261211-7">
+    <link rel="stylesheet" href="{% static 'core/css/app.css' %}?v=calendar-design-20261211-9">
     {% block extra_head %}{% endblock %}
 </head>
 <body data-csrf-token="{{ csrf_token }}" class="{% block body_class %}min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 antialiased transition-colors duration-150{% endblock %}">
     {% block content %}{% endblock %}
-    <script src="{% static 'core/js/app.js' %}?v=calendar-fix-20261211-14"></script>
+    <script src="{% static 'core/js/app.js' %}?v=calendar-fix-20261211-16"></script>
     {% block extra_scripts %}{% endblock %}
 </body>
 </html>
