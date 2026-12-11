@@ -91,8 +91,8 @@ def _acquire_sqlite_write_lock():
 def _format_shift_times(shift):
     start_local = timezone.localtime(shift.start_time)
     end_local = timezone.localtime(shift.end_time) if shift.end_time else None
-    start_iso = start_local.strftime('%Y-%m-%dT%H:%M:%S')
-    end_iso = end_local.strftime('%Y-%m-%dT%H:%M:%S') if end_local else None
+    start_iso = start_local.isoformat(timespec='seconds')
+    end_iso = end_local.isoformat(timespec='seconds') if end_local else None
     date_str = f"{start_local.strftime('%d.%m.%Y %H:%M')}" + (f" – {end_local.strftime('%H:%M')}" if end_local else "")
     return start_iso, end_iso, date_str
 
