@@ -261,6 +261,22 @@ function splitMultiDayCalendarEvent(event) {
     return segments;
 }
 
+function annotateCalendarEventTimes(event) {
+    if (!event.start || !event.end) return event;
+    const start = luxon.DateTime.fromISO(event.start, {setZone: true}).setZone('Europe/Prague');
+    const end = luxon.DateTime.fromISO(event.end, {setZone: true}).setZone('Europe/Prague');
+    if (!start.isValid || !end.isValid) return event;
+    return {
+        ...event,
+        extendedProps: {
+            ...(event.extendedProps || {}),
+            calendarOvernight: !start.hasSame(end, 'day'),
+            calendarStartTime: start.toFormat('HH:mm'),
+            calendarEndTime: end.toFormat('HH:mm')
+        }
+    };
+}
+
 function closeShiftModal() {
     const shiftModal = document.getElementById('shiftDetailModal');
     const shiftModalCard = document.getElementById('shiftDetailModalCard');
@@ -434,9 +450,10 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (!response.ok) throw new Error(`Kalendář se nepodařilo načíst (${response.status}).`);
                 const events = await response.json();
                 if (!Array.isArray(events)) throw new Error('Server vrátil neplatná data kalendáře.');
+                const timedEvents = events.map(annotateCalendarEventTimes);
                 return viewType === 'dayGridMonth'
-                    ? events.flatMap(splitMultiDayCalendarEvent)
-                    : events;
+                    ? timedEvents.flatMap(splitMultiDayCalendarEvent)
+                    : timedEvents;
             },
             eventSourceFailure: function(error) {
                 console.error('Načtení kalendáře selhalo:', error);
@@ -471,13 +488,14 @@ document.addEventListener('DOMContentLoaded', function() {
                     const formatTime = value => value
                         ? new Intl.DateTimeFormat('cs-CZ', {hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Europe/Prague'}).format(value)
                         : '';
-                    const overnight = arg.event.start && arg.event.end &&
-                        !luxon.DateTime.fromJSDate(arg.event.start, {zone: 'Europe/Prague'})
-                            .hasSame(luxon.DateTime.fromJSDate(arg.event.end, {zone: 'Europe/Prague'}), 'day');
-                    if (overnight && !arg.isStart) {
-                        time.textContent = arg.isEnd ? `↳ do ${formatTime(arg.event.end)}` : '↳ pokračuje';
+                    const eventProps = arg.event.extendedProps;
+                    const overnight = Boolean(eventProps.calendarOvernight);
+                    const startsThisSegment = arg.isStart || arg.timeText.startsWith(eventProps.calendarStartTime || '');
+                    const endsThisSegment = arg.isEnd || arg.timeText.includes(eventProps.calendarEndTime || '\\u0000');
+                    if (overnight && !startsThisSegment) {
+                        time.textContent = endsThisSegment ? `↳ do ${eventProps.calendarEndTime}` : '↳ pokračuje';
                     } else if (overnight) {
-                        time.textContent = `${formatTime(arg.event.start)}–${formatTime(arg.event.end)}`;
+                        time.textContent = `${eventProps.calendarStartTime}–${eventProps.calendarEndTime}`;
                     } else {
                         const timeRange = arg.timeText.match(/(\d{2}:\d{2})\D+(\d{2}:\d{2})/);
                         time.textContent = timeRange ? `${timeRange[1]}–${timeRange[2]}` : arg.timeText;
@@ -487,7 +505,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     title.className = 'calendar-week-title';
                     title.textContent = arg.event.title;
                     content.append(time);
-                    if (!overnight || arg.isStart) content.append(title);
+                    if (!overnight || startsThisSegment) content.append(title);
                     return {domNodes: [content]};
 
                 }
