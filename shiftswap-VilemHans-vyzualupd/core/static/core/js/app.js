@@ -216,6 +216,38 @@ function openShiftModal(eventObj) {
     shiftModalCard.classList.add('scale-100');
 }
 
+function formatCalendarDateTime(date) {
+    const pad = value => String(value).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function splitMultiDayCalendarEvent(event) {
+    if (!event.start || !event.end) return [event];
+
+    const start = new Date(event.start);
+    const end = new Date(event.end);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return [event];
+
+    const segments = [];
+    let segmentStart = start;
+    while (segmentStart < end) {
+        const nextMidnight = new Date(segmentStart);
+        nextMidnight.setHours(24, 0, 0, 0);
+        const segmentEnd = end < nextMidnight ? end : nextMidnight;
+        segments.push({
+            ...event,
+            id: `${event.id}-day-${segments.length}`,
+            start: formatCalendarDateTime(segmentStart),
+            end: formatCalendarDateTime(segmentEnd),
+            editable: false,
+            startEditable: false,
+            durationEditable: false
+        });
+        segmentStart = segmentEnd;
+    }
+    return segments;
+}
+
 function closeShiftModal() {
     const shiftModal = document.getElementById('shiftDetailModal');
     const shiftModalCard = document.getElementById('shiftDetailModalCard');
@@ -379,7 +411,13 @@ document.addEventListener('DOMContentLoaded', function() {
                         if (!response.ok) throw new Error('Kalendář se nepodařilo načíst.');
                         return response.json();
                     })
-                    .then(successCallback)
+                    .then(events => {
+                        if (fetchInfo.view.type !== 'dayGridMonth') {
+                            successCallback(events);
+                            return;
+                        }
+                        successCallback(events.flatMap(splitMultiDayCalendarEvent));
+                    })
                     .catch(failureCallback);
             },
             eventTimeFormat: {
@@ -387,6 +425,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 minute: '2-digit',
                 hour12: false
             },
+            displayEventEnd: true,
             eventClick: function(info) {
                 openShiftModal(info.event);
             },
@@ -418,3 +457,4 @@ document.addEventListener('DOMContentLoaded', function() {
         switchView(initialView);
     }
 });
+
