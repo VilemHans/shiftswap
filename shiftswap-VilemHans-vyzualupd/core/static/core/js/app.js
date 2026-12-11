@@ -454,7 +454,8 @@ document.addEventListener('DOMContentLoaded', function() {
                     content.className = 'calendar-week-content';
                     const time = document.createElement('time');
                     time.className = 'calendar-week-time';
-                    time.textContent = arg.timeText.split(/\s+[–-]\s+/)[0] || arg.timeText;
+                    const timeRange = arg.timeText.match(/(\\d{2}:\\d{2})\\D+(\\d{2}:\\d{2})/);
+                    time.textContent = timeRange ? `${timeRange[1]}–${timeRange[2]}` : arg.timeText;
                     const formatDateTime = value => value
                         ? new Intl.DateTimeFormat('cs-CZ', {dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Prague'}).format(value)
                         : '';
