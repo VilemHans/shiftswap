@@ -193,6 +193,25 @@ html:not(.dark) #themeIconMoon { display: block !important; }
     font-size: 0.68rem;
     font-variant-numeric: tabular-nums;
 }
+.fc .calendar-week-content {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+}
+.fc .calendar-week-title {
+    display: block;
+    max-width: 100%;
+    max-height: 4.6em;
+    overflow: hidden;
+    line-height: 1.15;
+    white-space: normal;
+    overflow-wrap: break-word;
+    word-break: normal;
+    font-size: 0.68rem;
+}
 .fc .fc-timegrid-slot-minor {
     border-top-style: solid !important;
 }
