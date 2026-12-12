@@ -180,4 +180,3 @@ EMAIL_BACKEND = (
     if EMAIL_HOST
     else 'django.core.mail.backends.console.EmailBackend'
 )
-

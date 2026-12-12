@@ -12,19 +12,21 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.crypto import get_random_string
 from django.utils.dateparse import parse_date, parse_datetime
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 from django.core.mail import send_mail
 from smtplib import SMTPException
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from django.contrib.auth.forms import PasswordResetForm
 from .forms import (
     ShiftCreateForm,
     get_hours_in_period,
     get_week_start,
     get_weekly_hours,
+    has_shift_length_violation,
     has_overlapping_shift,
     has_rest_violation,
     has_weekly_limit_violation,
@@ -93,7 +95,11 @@ def _format_shift_times(shift):
     end_local = timezone.localtime(shift.end_time) if shift.end_time else None
     start_iso = start_local.isoformat(timespec='seconds')
     end_iso = end_local.isoformat(timespec='seconds') if end_local else None
-    date_str = f"{start_local.strftime('%d.%m.%Y %H:%M')}" + (f" – {end_local.strftime('%H:%M')}" if end_local else "")
+    end_label = ''
+    if end_local:
+        end_format = '%d.%m.%Y %H:%M' if start_local.date() != end_local.date() else '%H:%M'
+        end_label = f" – {end_local.strftime(end_format)}"
+    date_str = f"{start_local.strftime('%d.%m.%Y %H:%M')}{end_label}"
     return start_iso, end_iso, date_str
 
 
@@ -136,6 +142,8 @@ def _user_has_position(user, shift):
 
 
 def _shift_request_error(user, shift, offered_shift=None):
+    if has_shift_length_violation(shift.start_time, shift.end_time):
+        return "Délka směny nesmí přesáhnout 12 hodin."
     if has_overlapping_shift(user, shift.start_time, shift.end_time, exclude_shift_id=offered_shift.id if offered_shift else None):
         return "Časová kolize s již naplánovanou směnou."
     if has_rest_violation(user, shift.start_time, shift.end_time, exclude_shift_id=offered_shift.id if offered_shift else None):
@@ -240,6 +248,7 @@ def _cancel_pending_shift_requests(shift, title, message, status='rejected'):
     pending.update(status=status)
 
 
+@never_cache
 @login_required(login_url='login')
 def dashboard(request):
     now = timezone.now()
@@ -249,7 +258,24 @@ def dashboard(request):
     user_shifts_qs = Shift.objects.filter(user=request.user, end_time__gte=now).order_by('start_time')
     user_shifts_all = list(user_shifts_qs)
     shifts_page = Paginator(user_shifts_qs, 10).get_page(request.GET.get('shifts_page'))
-    exchange_shifts = [shift for shift in user_shifts_all if shift.status == 'assigned']
+    pending_direct_offers_by_shift = {
+        shift_request.shift_id: shift_request
+        for shift_request in ShiftRequest.objects.filter(
+            shift__in=user_shifts_all,
+            offered_by=request.user,
+            direct_offer=True,
+            status='pending',
+        ).select_related('accepted_by')
+        if shift_request.shift_id
+    }
+    for shift in user_shifts_all:
+        shift.pending_direct_offer = pending_direct_offers_by_shift.get(shift.id)
+    for shift in shifts_page:
+        shift.pending_direct_offer = pending_direct_offers_by_shift.get(shift.id)
+    exchange_shifts = [
+        shift for shift in user_shifts_all
+        if shift.status == 'assigned' and not shift.pending_direct_offer
+    ]
 
     market_shifts_qs = (
         Shift.objects.filter(status='offered', end_time__gte=now, user__is_active=True)
@@ -290,7 +316,7 @@ def dashboard(request):
         offered_by=request.user,
         status='pending',
         direct_offer=False,
-    ).select_related('shift', 'accepted_by')
+    ).select_related('shift', 'accepted_by', 'offered_shift')
     incoming_direct_offers = ShiftRequest.objects.filter(
         accepted_by=request.user,
         direct_offer=True,
@@ -314,7 +340,7 @@ def dashboard(request):
     my_sent_requests = ShiftRequest.objects.filter(
         Q(accepted_by=request.user, direct_offer=False)
         | Q(offered_by=request.user, direct_offer=True)
-    ).select_related('shift', 'shift__user').order_by('-created_at')[:10]
+    ).select_related('shift', 'shift__user', 'offered_shift').order_by('-created_at')[:10]
 
     # Manažerská data (zaměstnanci provozovny + čekající výměny v provozovně + log výměn)
     company_employees = []
@@ -339,7 +365,7 @@ def dashboard(request):
             ).filter(
                 (Q(direct_offer=False) & ~Q(offered_by=request.user))
                 | Q(direct_offer=True, recipient_approved=True)
-            ).select_related('shift', 'offered_by', 'accepted_by').order_by('-created_at')
+            ).select_related('shift', 'offered_by', 'accepted_by', 'offered_shift').order_by('-created_at')
             swap_logs_qs = ShiftSwapLog.objects.filter(
                 company=user_profile.company
             ).select_related('from_user', 'to_user', 'performed_by')
@@ -350,7 +376,7 @@ def dashboard(request):
             ).filter(
                 (Q(direct_offer=False) & ~Q(offered_by=request.user))
                 | Q(direct_offer=True, recipient_approved=True)
-            ).select_related('shift', 'offered_by', 'accepted_by').order_by('-created_at')
+            ).select_related('shift', 'offered_by', 'accepted_by', 'offered_shift').order_by('-created_at')
             swap_logs_qs = ShiftSwapLog.objects.select_related('from_user', 'to_user', 'performed_by')
         swap_logs_page = Paginator(swap_logs_qs, 10).get_page(request.GET.get('logs_page'))
 
@@ -360,15 +386,40 @@ def dashboard(request):
     weekly_hours = get_weekly_hours(request.user, week_start)
     monthly_hours = get_hours_in_period(request.user, month_start, next_month)
     notifications = Notification.objects.filter(user=request.user, is_read=False).order_by('-created_at')[:10]
+    manager_date_from = parse_date(request.GET.get('manager_date_from') or '')
+    manager_date_to = parse_date(request.GET.get('manager_date_to') or '')
+    manager_employee_id = _parse_int(request.GET.get('manager_employee'))
+    manager_position_id = _parse_int(request.GET.get('manager_position'))
+    manager_shift_filters_active = any((
+        manager_date_from,
+        manager_date_to,
+        request.GET.get('manager_employee'),
+        request.GET.get('manager_position'),
+    ))
+
     if is_manager and user_profile and user_profile.company:
         employee_hours = []
         for emp in company_employees:
             hours = get_hours_in_period(emp, month_start, next_month, company=user_profile.company)
             employee_hours.append((emp, round(hours, 1)))
-        company_shifts = Shift.objects.filter(company=user_profile.company, end_time__gte=now).select_related('user', 'position').order_by('start_time')[:50]
+        company_shifts_qs = Shift.objects.filter(
+            company=user_profile.company,
+            end_time__gte=now,
+        ).select_related('user', 'position').order_by('start_time')
+        if manager_date_from:
+            company_shifts_qs = company_shifts_qs.filter(start_time__date__gte=manager_date_from)
+        if manager_date_to:
+            company_shifts_qs = company_shifts_qs.filter(start_time__date__lte=manager_date_to)
+        if request.GET.get('manager_employee'):
+            company_shifts_qs = company_shifts_qs.filter(user_id=manager_employee_id) if manager_employee_id else company_shifts_qs.none()
+        if request.GET.get('manager_position'):
+            company_shifts_qs = company_shifts_qs.filter(position_id=manager_position_id) if manager_position_id else company_shifts_qs.none()
+        company_shifts_total = company_shifts_qs.count()
+        company_shifts = company_shifts_qs[:50]
     else:
         employee_hours = []
         company_shifts = Shift.objects.none()
+        company_shifts_total = 0
 
     return render(request, 'core/dashboard.html', {
         'shifts': shifts_page,
@@ -377,6 +428,7 @@ def dashboard(request):
         'exchange_shifts': exchange_shifts,
         'market_shifts': market_page,
         'market_total': market_page.paginator.count,
+        'market_filters_active': bool(date_from or date_to or raw_position_id or hide_conflicts),
         'market_query_prefix': _pagination_query_prefix(request.GET, 'market_page'),
         'user_requested_shift_ids': user_requested_shift_ids,
         'pending_requests': pending_requests,
@@ -391,10 +443,13 @@ def dashboard(request):
         'logs_query_prefix': _pagination_query_prefix(request.GET, 'logs_page'),
         'positions': positions,
         'notifications': notifications,
+        'notifications_unread_count': Notification.objects.filter(user=request.user, is_read=False).count(),
         'weekly_hours': round(weekly_hours, 1),
         'monthly_hours': round(monthly_hours, 1),
         'employee_hours': employee_hours,
         'company_shifts': company_shifts,
+        'company_shifts_total': company_shifts_total,
+        'manager_shift_filters_active': manager_shift_filters_active,
         'manager_company': manager_company,
     })
 
@@ -417,6 +472,11 @@ def _parse_iso_param(value):
     if not value:
         return None
     dt = parse_datetime(value)
+    if dt is None:
+        try:
+            dt = datetime.strptime(value.strip(), '%d.%m.%Y %H:%M')
+        except (AttributeError, ValueError):
+            return None
     if dt is not None and timezone.is_naive(dt):
         dt = timezone.make_aware(dt, timezone.get_current_timezone())
     return dt
@@ -555,6 +615,9 @@ def move_calendar_shift(request, shift_id):
     if not start_time or not end_time or end_time <= start_time:
         return JsonResponse({'error': 'Neplatný čas směny.'}, status=400)
 
+    if has_shift_length_violation(start_time, end_time):
+        return JsonResponse({'error': "D\u00e9lka sm\u011bny nesm\u00ed p\u0159es\u00e1hnout 12 hodin."}, status=400)
+
     with transaction.atomic():
         _acquire_sqlite_write_lock()
         shifts = Shift.objects.select_for_update()
@@ -598,6 +661,9 @@ def offer_shift(request, shift_id):
         shift = get_object_or_404(Shift.objects.select_for_update(), id=shift_id, user=request.user)
         if shift.end_time < timezone.now():
             messages.error(request, "Nelze nabídnout již proběhlou směnu.")
+            return redirect('dashboard')
+        if has_shift_length_violation(shift.start_time, shift.end_time):
+            messages.error(request, "D\u00e9lka sm\u011bny nesm\u00ed p\u0159es\u00e1hnout 12 hodin.")
             return redirect('dashboard')
         if shift.status != 'assigned':
             messages.info(request, "Tato směna již je nabídnuta na burze.")
@@ -728,6 +794,9 @@ def request_shift(request, shift_id):
                 messages.error(request, "Protisměna musí být budoucí, přiřazená vám a ze stejné provozovny.")
                 return redirect('dashboard')
 
+            if has_shift_length_violation(offered_shift.start_time, offered_shift.end_time):
+                messages.error(request, "Protism\u011bna nesm\u00ed p\u0159es\u00e1hnout 12 hodin.")
+                return redirect('dashboard')
         error = _shift_request_error(request.user, shift, offered_shift)
         if error:
             messages.error(request, f"Nelze zažádat o směnu: {error}")
@@ -898,20 +967,30 @@ def reject_request(request, request_id):
             messages.error(request, "Nemáte oprávnění zamítnout tuto žádost.")
             return redirect('dashboard')
 
-        shift_request.status = 'rejected'
+        owner_withdrawing_approval = bool(
+            not shift_request.direct_offer
+            and shift_request.owner_approved
+            and shift_request.offered_by_id == request.user.id
+        )
+        shift_request.status = 'cancelled' if owner_withdrawing_approval else 'rejected'
         shift_request.save()
         if shift_request.direct_offer:
-            _notify(shift_request.offered_by, "Přímá nabídka odmítnuta", "Oslovený kolega vaši nabídku odmítl.")
+            _notify(shift_request.offered_by, "P\u0159\u00edm\u00e1 nab\u00eddka odm\u00edtnuta", "Osloven\u00fd kolega va\u0161i nab\u00eddku odm\u00edtl.")
+        elif owner_withdrawing_approval:
+            _notify(shift_request.accepted_by, "Potvrzen\u00ed sm\u011bny bylo zru\u0161eno", "Vlastn\u00edk sm\u011bny odvolal sv\u00e9 potvrzen\u00ed. M\u016f\u017eete po\u017e\u00e1dat znovu pozd\u011bji.")
         else:
-            _notify(shift_request.accepted_by, "Směna zamítnuta", "Vaše žádost o směnu byla zamítnuta.")
+            _notify(shift_request.accepted_by, "Sm\u011bna zam\u00edtnuta", "Va\u0161e \u017e\u00e1dost o sm\u011bnu byla zam\u00edtnuta.")
         _log_shift_action(
             shift_request.shift,
-            'rejected',
+            'cancelled_request' if owner_withdrawing_approval else 'rejected',
             performed_by=request.user,
             from_user=shift_request.offered_by,
             to_user=shift_request.accepted_by,
         )
-    messages.info(request, f"Žádost uživatele {shift_request.accepted_by.username} byla zamítnuta.")
+    if owner_withdrawing_approval:
+        messages.info(request, "Va\u0161e potvrzen\u00ed bylo zru\u0161eno a \u017e\u00e1dost uzav\u0159ena.")
+    else:
+        messages.info(request, f"\u017d\u00e1dost u\u017eivatele {shift_request.accepted_by.username} byla zam\u00edtnuta.")
     return redirect('dashboard')
 
 
@@ -972,6 +1051,10 @@ def update_shift(request, shift_id):
         end_time = _parse_iso_param(request.POST.get('end_time', ''))
         if not start_time or not end_time or end_time <= start_time:
             messages.error(request, "Neplatný časový rozsah směny.")
+            return redirect('dashboard')
+
+        if has_shift_length_violation(start_time, end_time):
+            messages.error(request, "D\u00e9lka sm\u011bny nesm\u00ed p\u0159es\u00e1hnout 12 hodin.")
             return redirect('dashboard')
 
         target_id = _parse_int(request.POST.get('employee_id'))

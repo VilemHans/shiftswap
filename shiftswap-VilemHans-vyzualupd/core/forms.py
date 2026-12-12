@@ -5,6 +5,8 @@ from django.utils import timezone
 from datetime import timedelta, timezone as datetime_timezone
 from .models import Company, Position, Shift
 
+MAX_SHIFT_HOURS = 12
+
 
 def has_overlapping_shift(user, start_time, end_time, exclude_shift_id=None):
     qs = Shift.objects.filter(
@@ -50,6 +52,10 @@ def _elapsed_hours(start_time, end_time):
     return (
         end_time.astimezone(datetime_timezone.utc) - start_time.astimezone(datetime_timezone.utc)
     ).total_seconds() / 3600
+
+
+def has_shift_length_violation(start_time, end_time):
+    return end_time <= start_time or _elapsed_hours(start_time, end_time) > MAX_SHIFT_HOURS
 
 
 def get_hours_in_period(user, period_start, period_end, exclude_shift_id=None, company=None):
@@ -132,7 +138,7 @@ class ShiftCreateForm(forms.ModelForm):
             ).order_by('username')
             self.fields['position'].queryset = Position.objects.all()
 
-        dt_formats = ['%Y-%m-%dT%H:%M', '%Y-%m-%dT%H:%M:%S', '%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M']
+        dt_formats = ['%d.%m.%Y %H:%M', '%Y-%m-%dT%H:%M', '%Y-%m-%dT%H:%M:%S', '%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M']
         self.fields['start_time'].input_formats = dt_formats
         self.fields['end_time'].input_formats = dt_formats
 
@@ -151,6 +157,8 @@ class ShiftCreateForm(forms.ModelForm):
         if end_dt <= start_dt:
             raise ValidationError("Konec směny musí být až po jejím začátku.")
 
+        if has_shift_length_violation(start_dt, end_dt):
+            raise ValidationError("Délka směny nesmí přesáhnout 12 hodin.")
         if has_overlapping_shift(target_user, start_dt, end_dt):
             raise ValidationError(f"Zaměstnanec {target_user.username} již má v tomto čase jinou směnu.")
         if has_rest_violation(target_user, start_dt, end_dt):

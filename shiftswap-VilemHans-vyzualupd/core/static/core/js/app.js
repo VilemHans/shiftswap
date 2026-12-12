@@ -331,7 +331,373 @@ function closeConfirmModal() {
     card.classList.add('scale-95');
 }
 
+function initManagerShiftDateTime() {
+    const form = document.getElementById('managerCreateShiftForm');
+    if (!form) return;
+
+    const start = form.querySelector('[data-manager-shift-datetime="start"]');
+    const end = form.querySelector('[data-manager-shift-datetime="end"]');
+    if (!start || !end) return;
+
+    const maxShiftMs = 12 * 60 * 60 * 1000;
+    const pad = value => String(value).padStart(2, '0');
+    const parseDate = value => {
+        const normalized = (value || '').trim();
+        const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(normalized);
+        const euMatch = /^([0-3]\d)\.([01]\d)\.(\d{4})$/.exec(normalized);
+        if (!isoMatch && !euMatch) return null;
+        const parts = isoMatch
+            ? {year: Number(isoMatch[1]), month: Number(isoMatch[2]), day: Number(isoMatch[3])}
+            : {day: Number(euMatch[1]), month: Number(euMatch[2]), year: Number(euMatch[3])};
+        const check = new Date(Date.UTC(parts.year, parts.month - 1, parts.day));
+        if (check.getUTCFullYear() !== parts.year || check.getUTCMonth() !== parts.month - 1 || check.getUTCDate() !== parts.day) return null;
+        parts.iso = `${parts.year}-${pad(parts.month)}-${pad(parts.day)}`;
+        return parts;
+    };
+    const formatDate = parts => `${pad(parts.day)}.${pad(parts.month)}.${parts.year}`;
+    const millisFor = (parts, hour, minute) => {
+        if (!parts || hour === '' || minute === '') return null;
+        if (window.luxon && window.luxon.DateTime) {
+            const value = window.luxon.DateTime.fromObject({
+                year: parts.year, month: parts.month, day: parts.day,
+                hour: Number(hour), minute: Number(minute), second: 0, millisecond: 0
+            }, {zone: 'Europe/Prague'});
+            return value.isValid ? value.toMillis() : null;
+        }
+        const value = new Date(parts.year, parts.month - 1, parts.day, Number(hour), Number(minute), 0, 0);
+        return Number.isNaN(value.getTime()) ? null : value.getTime();
+    };
+    const isoDateForMillis = millis => {
+        if (window.luxon && window.luxon.DateTime) {
+            return window.luxon.DateTime.fromMillis(millis, {zone: 'Europe/Prague'}).toISODate();
+        }
+        const date = new Date(millis);
+        return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    };
+    const todayParts = () => {
+        if (window.luxon && window.luxon.DateTime) {
+            const today = window.luxon.DateTime.now().setZone('Europe/Prague');
+            return {year: today.year, month: today.month, day: today.day};
+        }
+        const today = new Date();
+        return {year: today.getFullYear(), month: today.getMonth() + 1, day: today.getDate()};
+    };
+    const controls = section => {
+        const month = todayParts();
+        return {
+            section,
+            date: section.querySelector('[data-shift-date]'),
+            display: section.querySelector('[data-shift-display]'),
+            hour: section.querySelector('[data-shift-hour]'),
+            minute: section.querySelector('[data-shift-minute]'),
+            value: section.querySelector('[data-shift-value]'),
+            panel: section.querySelector('[data-shift-picker]'),
+            toggle: section.querySelector('[data-toggle-shift-picker]'),
+            close: section.querySelector('[data-close-shift-picker]'),
+            monthLabel: section.querySelector('[data-month-label]'),
+            days: section.querySelector('[data-calendar-days]'),
+            previous: section.querySelector('[data-month-prev]'),
+            next: section.querySelector('[data-month-next]'),
+            error: section.querySelector('[data-picker-error]'),
+            committed: null,
+            currentMonth: {year: month.year, month: month.month}
+        };
+    };
+    const startFields = controls(start);
+    const endFields = controls(end);
+    const monthIndex = month => month.year * 12 + month.month - 1;
+    const monthFromIndex = index => ({year: Math.floor(index / 12), month: index % 12 + 1});
+    const dateTimeAllowed = (date, hour, minute, startInfo) => {
+        const millis = millisFor(date, hour, minute);
+        return millis !== null && millis > startInfo.millis && millis <= startInfo.maxMillis;
+    };
+    const dateAllowed = (date, startInfo, isEnd) => {
+        if (!isEnd || !startInfo) return true;
+        return date.iso >= startInfo.date.iso && date.iso <= isoDateForMillis(startInfo.maxMillis);
+    };
+
+    [startFields, endFields].forEach(fields => {
+        for (let hour = 0; hour < 24; hour += 1) {
+            const option = document.createElement('option');
+            option.value = pad(hour);
+            option.textContent = pad(hour);
+            fields.hour.append(option);
+        }
+        for (let minute = 0; minute < 60; minute += 1) {
+            const option = document.createElement('option');
+            option.value = pad(minute);
+            option.textContent = pad(minute);
+            fields.minute.append(option);
+        }
+    });
+
+    const currentStart = () => {
+        const date = parseDate(startFields.date.value);
+        const millis = date && millisFor(date, startFields.hour.value, startFields.minute.value);
+        return millis === null ? null : {date, millis, maxMillis: millis + maxShiftMs};
+    };
+    const refreshEndChoices = startInfo => {
+        let endDate = parseDate(endFields.date.value);
+        if (endDate && startInfo && !dateAllowed(endDate, startInfo, true)) {
+            endFields.date.value = '';
+            endFields.hour.value = '';
+            endFields.minute.value = '';
+            endDate = null;
+        }
+        const validEndDate = Boolean(startInfo && endDate && dateAllowed(endDate, startInfo, true));
+        endFields.hour.disabled = !validEndDate;
+        endFields.minute.disabled = !validEndDate || !endFields.hour.value;
+
+        Array.from(endFields.hour.options).forEach(option => {
+            if (!option.value) return;
+            const hour = Number(option.value);
+            const hasAllowedMinute = validEndDate && Array.from(endFields.minute.options).some(minuteOption =>
+                minuteOption.value && dateTimeAllowed(endDate, hour, Number(minuteOption.value), startInfo)
+            );
+            option.disabled = !hasAllowedMinute;
+        });
+        if (endFields.hour.value && endFields.hour.selectedOptions[0]?.disabled) endFields.hour.value = '';
+
+        Array.from(endFields.minute.options).forEach(option => {
+            if (!option.value) return;
+            option.disabled = !validEndDate || !endFields.hour.value
+                || !dateTimeAllowed(endDate, Number(endFields.hour.value), Number(option.value), startInfo);
+        });
+        if (endFields.minute.value && endFields.minute.selectedOptions[0]?.disabled) endFields.minute.value = '';
+        endFields.minute.disabled = !validEndDate || !endFields.hour.value;
+    };
+    const renderCalendar = (fields, startInfo) => {
+        const selected = parseDate(fields.date.value);
+        const isEnd = fields === endFields;
+        if (isEnd && startInfo) {
+            const minMonth = monthIndex(startInfo.date);
+            const maxDate = parseDate(isoDateForMillis(startInfo.maxMillis));
+            const maxMonth = monthIndex(maxDate);
+            const currentIndex = monthIndex(fields.currentMonth);
+            if (currentIndex < minMonth) fields.currentMonth = monthFromIndex(minMonth);
+            if (currentIndex > maxMonth) fields.currentMonth = monthFromIndex(maxMonth);
+        }
+
+        const {year, month} = fields.currentMonth;
+        const firstWeekday = (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7;
+        const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+        fields.monthLabel.textContent = new Intl.DateTimeFormat('cs-CZ', {
+            month: 'long', year: 'numeric', timeZone: 'UTC'
+        }).format(new Date(Date.UTC(year, month - 1, 1)));
+        fields.days.replaceChildren();
+        for (let empty = 0; empty < firstWeekday; empty += 1) {
+            const spacer = document.createElement('span');
+            spacer.className = 'manager-calendar-empty';
+            fields.days.append(spacer);
+        }
+
+        const today = todayParts();
+        for (let day = 1; day <= daysInMonth; day += 1) {
+            const parts = {year, month, day, iso: `${year}-${pad(month)}-${pad(day)}`};
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'manager-calendar-day';
+            button.textContent = String(day);
+            button.setAttribute('aria-label', formatDate(parts));
+            button.disabled = !dateAllowed(parts, startInfo, isEnd);
+            if (selected && selected.iso === parts.iso) button.classList.add('is-selected');
+            if (today.year === year && today.month === month && today.day === day) button.classList.add('is-today');
+            button.addEventListener('click', () => {
+                fields.date.value = parts.iso;
+                fields.currentMonth = {year, month};
+                fields.error.hidden = true;
+                update();
+                fields.hour.focus();
+            });
+            fields.days.append(button);
+        }
+
+        const currentIndex = monthIndex(fields.currentMonth);
+        if (isEnd && startInfo) {
+            const minMonth = monthIndex(startInfo.date);
+            const maxMonth = monthIndex(parseDate(isoDateForMillis(startInfo.maxMillis)));
+            fields.previous.disabled = currentIndex <= minMonth;
+            fields.next.disabled = currentIndex >= maxMonth;
+        } else {
+            fields.previous.disabled = false;
+            fields.next.disabled = false;
+        }
+    };
+    const updateDisplay = fields => {
+        const date = parseDate(fields.date.value);
+        const hasTime = Boolean(fields.hour.value && fields.minute.value);
+        fields.display.textContent = date
+            ? `${formatDate(date)} ${hasTime ? `${fields.hour.value}:${fields.minute.value}` : 'HH:mm'}`
+            : 'DD.MM.RRRR HH:mm';
+        fields.display.classList.toggle('is-placeholder', !date);
+    };
+    const writeCommittedValue = fields => {
+        const saved = fields.committed;
+        const date = saved && parseDate(saved.date);
+        fields.value.value = date ? `${formatDate(date)} ${saved.hour}:${saved.minute}` : '';
+    };
+    const restoreFields = fields => {
+        fields.date.value = fields.committed ? fields.committed.date : '';
+        fields.hour.value = fields.committed ? fields.committed.hour : '';
+        fields.minute.value = fields.committed ? fields.committed.minute : '';
+        writeCommittedValue(fields);
+        fields.error.hidden = true;
+    };
+    const update = () => {
+        const startDateChosen = Boolean(parseDate(startFields.date.value));
+        startFields.hour.disabled = !startDateChosen;
+        startFields.minute.disabled = !startDateChosen;
+        const startInfo = currentStart();
+        refreshEndChoices(startInfo);
+        updateDisplay(startFields);
+        updateDisplay(endFields);
+        [startFields, endFields].forEach(fields => {
+            if (fields.value.value) fields.error.hidden = true;
+        });
+        const limitLabel = document.getElementById('managerShiftEndLimit');
+        if (limitLabel && startInfo && window.luxon && window.luxon.DateTime) {
+            limitLabel.textContent = `Nejpozději ${window.luxon.DateTime.fromMillis(startInfo.maxMillis, {zone: 'Europe/Prague'}).toFormat('dd.MM.yyyy HH:mm')} (max. 12 hodin).`;
+        } else if (limitLabel) {
+            limitLabel.textContent = 'Maximální délka směny je 12 hodin.';
+        }
+        renderCalendar(startFields, startInfo);
+        renderCalendar(endFields, startInfo);
+    };
+    const closePicker = fields => {
+        fields.panel.hidden = true;
+        fields.toggle.setAttribute('aria-expanded', 'false');
+    };
+    const cancelPicker = fields => {
+        if (fields.panel.hidden) return;
+        restoreFields(fields);
+        if (fields === startFields) restoreFields(endFields);
+        closePicker(fields);
+        update();
+    };
+    const openPicker = fields => {
+        [startFields, endFields].filter(other => other !== fields).forEach(cancelPicker);
+        restoreFields(fields);
+        const selected = parseDate(fields.date.value);
+        if (selected) fields.currentMonth = {year: selected.year, month: selected.month};
+        fields.panel.hidden = false;
+        fields.toggle.setAttribute('aria-expanded', 'true');
+        update();
+    };
+    const commitPicker = fields => {
+        const date = parseDate(fields.date.value);
+        const millis = date && millisFor(date, fields.hour.value, fields.minute.value);
+        let error = '';
+        if (!date || !fields.hour.value || !fields.minute.value || millis === null) {
+            error = 'Vyberte den, hodinu i minutu.';
+        } else if (fields === endFields) {
+            const startInfo = currentStart();
+            if (!startInfo || !dateTimeAllowed(date, Number(fields.hour.value), Number(fields.minute.value), startInfo)) {
+                error = 'Konec musí být po začátku a nejpozději 12 hodin od něj.';
+            }
+        }
+        if (error) {
+            fields.error.textContent = error;
+            fields.error.hidden = false;
+            return;
+        }
+
+        fields.committed = {
+            date: date.iso,
+            hour: fields.hour.value,
+            minute: fields.minute.value
+        };
+        writeCommittedValue(fields);
+        fields.error.hidden = true;
+        closePicker(fields);
+
+        if (fields === startFields && endFields.committed) {
+            const endDate = parseDate(endFields.committed.date);
+            const endMillis = endDate && millisFor(endDate, endFields.committed.hour, endFields.committed.minute);
+            const startInfo = currentStart();
+            if (!startInfo || endMillis === null || endMillis <= startInfo.millis || endMillis > startInfo.maxMillis) {
+                endFields.committed = null;
+            }
+            restoreFields(endFields);
+        }
+        update();
+    };
+    [startFields, endFields].forEach(fields => {
+        fields.previous.addEventListener('click', () => {
+            fields.currentMonth = monthFromIndex(monthIndex(fields.currentMonth) - 1);
+            update();
+        });
+        fields.next.addEventListener('click', () => {
+            fields.currentMonth = monthFromIndex(monthIndex(fields.currentMonth) + 1);
+            update();
+        });
+        fields.toggle.addEventListener('click', () => fields.panel.hidden ? openPicker(fields) : cancelPicker(fields));
+        fields.close.addEventListener('click', () => commitPicker(fields));
+        fields.hour.addEventListener('change', () => {
+            const previousMinute = fields.minute.value;
+            if (fields === startFields) {
+                if (!fields.hour.value) fields.minute.value = '';
+                else if (!previousMinute) fields.minute.value = '00';
+            } else {
+                update();
+                const startInfo = currentStart();
+                const date = parseDate(fields.date.value);
+                const previousMinuteIsAllowed = fields.hour.value && previousMinute && date && startInfo
+                    && dateTimeAllowed(date, Number(fields.hour.value), Number(previousMinute), startInfo);
+                const allowedZero = fields.hour.value && date && startInfo
+                    && dateTimeAllowed(date, Number(fields.hour.value), 0, startInfo);
+                const firstAllowedMinute = fields.hour.value && date && startInfo
+                    ? Array.from(fields.minute.options).find(option => option.value
+                        && dateTimeAllowed(date, Number(fields.hour.value), Number(option.value), startInfo))
+                    : null;
+                fields.minute.value = previousMinuteIsAllowed
+                    ? previousMinute
+                    : allowedZero ? '00' : firstAllowedMinute ? firstAllowedMinute.value : '';
+            }
+            fields.error.hidden = true;
+            update();
+        });
+        fields.minute.addEventListener('change', () => {
+            fields.error.hidden = true;
+            update();
+        });
+    });
+    document.addEventListener('click', event => {
+        const eventPath = typeof event.composedPath === 'function' ? event.composedPath() : [];
+        [startFields, endFields].forEach(fields => {
+            if (!eventPath.includes(fields.section) && !fields.section.contains(event.target)) cancelPicker(fields);
+        });
+    });
+    form.addEventListener('submit', event => {
+        [startFields, endFields].forEach(fields => cancelPicker(fields));
+        update();
+        const startInfo = currentStart();
+        const endDate = parseDate(endFields.date.value);
+        const endMillis = endDate && millisFor(endDate, endFields.hour.value, endFields.minute.value);
+        let invalidFields = null;
+        let message = '';
+        if (!startFields.value.value) {
+            invalidFields = startFields;
+            message = 'V kalendáři vyberte datum a čas začátku směny.';
+        } else if (!endFields.value.value) {
+            invalidFields = endFields;
+            message = 'V kalendáři vyberte datum a čas konce směny.';
+        } else if (!startInfo || endMillis === null || endMillis <= startInfo.millis || endMillis > startInfo.maxMillis) {
+            invalidFields = endFields;
+            message = 'Konec směny musí být po začátku a nejpozději 12 hodin od něj.';
+        }
+        if (invalidFields) {
+            event.preventDefault();
+            openPicker(invalidFields);
+            invalidFields.error.textContent = message;
+            invalidFields.error.hidden = false;
+            invalidFields.toggle.focus();
+        }
+    });
+    update();
+}
+
 document.addEventListener('DOMContentLoaded', function() {
+    initManagerShiftDateTime();
     const drawerOverlay = document.getElementById('drawerOverlay');
     const drawerToggleBtn = document.getElementById('drawerToggleBtn');
     const drawerCloseBtn = document.getElementById('drawerCloseBtn');

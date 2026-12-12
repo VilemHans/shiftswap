@@ -736,3 +736,211 @@ html:not(.dark) .fc .fc-day-today {
 .dark ::-webkit-scrollbar-thumb:hover {
     background: #475569;
 }
+
+.manager-datetime-trigger {
+    display: flex;
+    width: 100%;
+    min-height: 2.45rem;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid #334155;
+    border-radius: 0.5rem;
+    background: #1e293b;
+    color: #f8fafc;
+    text-align: left;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.manager-datetime-trigger:hover {
+    border-color: #6366f1;
+}
+.manager-datetime-trigger:focus-visible {
+    outline: none;
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgb(99 102 241 / 25%);
+}
+.manager-datetime-trigger [data-shift-display].is-placeholder {
+    color: #94a3b8;
+}
+.manager-datetime-trigger-icon {
+    width: 1rem;
+    height: 1rem;
+    flex: none;
+    color: #94a3b8;
+}
+.manager-create-shift-form {
+    align-items: start;
+}
+.manager-datetime-trigger:hover .manager-datetime-trigger-icon {
+    color: #a5b4fc;
+}
+.manager-position-control {
+    position: relative;
+}
+.manager-position-select {
+    display: block;
+    width: 100%;
+    min-height: 2.45rem;
+    appearance: none;
+    -webkit-appearance: none;
+    padding: 0.5rem 2.5rem 0.5rem 0.75rem;
+    border: 1px solid #334155;
+    border-radius: 0.5rem;
+    background: #1e293b;
+    color: #f8fafc;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.manager-position-select:focus-visible {
+    outline: none;
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgb(99 102 241 / 25%);
+}
+.manager-position-select option {
+    background: #0f172a;
+    color: #f8fafc;
+}
+.manager-position-chevron {
+    position: absolute;
+    top: 50%;
+    right: 0.75rem;
+    width: 1rem;
+    height: 1rem;
+    transform: translateY(-50%);
+    pointer-events: none;
+    color: #94a3b8;
+}
+.manager-datetime-picker {
+    position: absolute;
+    z-index: 80;
+    top: calc(100% + 0.45rem);
+    left: 0;
+    width: min(21rem, calc(100vw - 2rem));
+    box-sizing: border-box;
+    padding: 0.85rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 0.75rem;
+    background: #fff;
+    color: #0f172a;
+    box-shadow: 0 16px 36px rgb(15 23 42 / 22%);
+}
+.manager-datetime-picker[hidden] {
+    display: none;
+}
+.dark .manager-datetime-picker {
+    border-color: #334155;
+    background: #0f172a;
+    color: #e2e8f0;
+    box-shadow: 0 16px 36px rgb(0 0 0 / 45%);
+}
+.manager-calendar-header {
+    display: grid;
+    grid-template-columns: 2rem 1fr 2rem;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+    text-align: center;
+    text-transform: capitalize;
+}
+.manager-calendar-header button {
+    height: 2rem;
+    border-radius: 0.4rem;
+    font-size: 1.25rem;
+    line-height: 1;
+}
+.manager-calendar-header button:hover:not(:disabled),
+.manager-calendar-footer button:hover {
+    background: #eef2ff;
+    color: #4338ca;
+}
+.dark .manager-calendar-header button:hover:not(:disabled),
+.dark .manager-calendar-footer button:hover {
+    background: #312e81;
+    color: #e0e7ff;
+}
+.manager-calendar-header button:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+.manager-calendar-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 0.15rem;
+    text-align: center;
+}
+.manager-calendar-weekdays {
+    margin-bottom: 0.25rem;
+    color: #64748b;
+    font-size: 0.65rem;
+    font-weight: 600;
+}
+.dark .manager-calendar-weekdays {
+    color: #94a3b8;
+}
+.manager-calendar-day,
+.manager-calendar-empty {
+    display: flex;
+    min-width: 0;
+    height: 2rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 0.45rem;
+    font-size: 0.75rem;
+}
+.manager-calendar-day:hover:not(:disabled) {
+    background: #eef2ff;
+    color: #4338ca;
+}
+.dark .manager-calendar-day:hover:not(:disabled) {
+    background: #312e81;
+    color: #e0e7ff;
+}
+.manager-calendar-day.is-selected {
+    background: #4f46e5;
+    color: #fff;
+    font-weight: 700;
+}
+.manager-calendar-day.is-today:not(.is-selected) {
+    box-shadow: inset 0 0 0 1px #6366f1;
+}
+.manager-calendar-day:disabled {
+    opacity: 0.28;
+    cursor: not-allowed;
+}
+.manager-calendar-time-label {
+    display: block;
+    margin: 0.8rem 0 0.35rem;
+    color: #64748b;
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+.dark .manager-calendar-time-label {
+    color: #94a3b8;
+}
+.manager-calendar-footer {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 0.65rem;
+}
+.manager-calendar-footer button {
+    padding: 0.35rem 0.65rem;
+    border-radius: 0.4rem;
+    color: #4f46e5;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+@media (min-width: 640px) {
+    .manager-create-submit {
+        padding-top: 1.15rem;
+    }
+    [data-manager-shift-datetime="start"] .manager-datetime-picker {
+        right: 0;
+        left: auto;
+    }
+}

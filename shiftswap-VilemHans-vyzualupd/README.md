@@ -2,7 +2,11 @@
 
 ## Local development
 
-From this directory, install the packages from `requirements.txt`, then start
+On Windows, run `start-local.ps1` from this directory. It checks the virtual
+environment and rebuilds it with `uv` when the configured Python has moved.
+The app opens at `http://127.0.0.1:8000`.
+
+For a manual setup, install the packages from `requirements.txt`, then start
 the server with debug mode explicitly enabled. In PowerShell:
 
 ```powershell
@@ -35,4 +39,3 @@ that database before starting the app. Local debug mode continues to use
 
 The application refuses to start in production mode if the secret key, host
 list, or database URL is missing, and rejects `*` in the production host list.
-

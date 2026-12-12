@@ -17,7 +17,7 @@
         </span>
     </div>
 
-    <form method="post" action="{% url 'create_shift' %}" class="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+    <form id="managerCreateShiftForm" method="post" action="{% url 'create_shift' %}" class="manager-create-shift-form p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
         {% csrf_token %}
         <div>
             <label for="managerEmployee" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Zaměstnanec</label>
@@ -30,29 +30,73 @@
                 {% endfor %}
             </select>
         </div>
-        <div>
-            <label for="managerStartTime" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Začátek směny</label>
-            <input id="managerStartTime" type="datetime-local" name="start_time" required
-                   class="w-full px-3 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
+        <div data-manager-shift-datetime="start" class="relative">
+            <label for="managerStartDisplay" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Začátek směny</label>
+            <button id="managerStartDisplay" type="button" data-toggle-shift-picker aria-expanded="false" aria-label="Otevřít kalendář začátku směny" aria-controls="managerStartPicker" class="manager-datetime-trigger">
+                <span data-shift-display>DD.MM.RRRR HH:mm</span>
+                <svg class="manager-datetime-trigger-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"></path></svg>
+            </button>
+            <input type="hidden" data-shift-date>
+            <div id="managerStartPicker" data-shift-picker class="manager-datetime-picker" hidden>
+                <div class="manager-calendar-header">
+                    <button type="button" data-month-prev aria-label="Předchozí měsíc">‹</button>
+                    <strong data-month-label></strong>
+                    <button type="button" data-month-next aria-label="Následující měsíc">›</button>
+                </div>
+                <div class="manager-calendar-grid manager-calendar-weekdays" aria-hidden="true"><span>Po</span><span>Út</span><span>St</span><span>Čt</span><span>Pá</span><span>So</span><span>Ne</span></div>
+                <div data-calendar-days class="manager-calendar-grid"></div>
+                <label class="manager-calendar-time-label" for="managerStartHour">Čas (24 hodin)</label>
+                <div class="grid grid-cols-2 gap-2">
+                    <select id="managerStartHour" data-shift-hour aria-label="Hodina začátku směny" class="w-full px-2 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"><option value="" disabled selected hidden>HH</option></select>
+                    <select id="managerStartMinute" data-shift-minute aria-label="Minuta začátku směny" class="w-full px-2 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"><option value="" disabled selected hidden>mm</option></select>
+                </div>
+                <div class="manager-calendar-footer"><button type="button" data-close-shift-picker>Hotovo</button></div>
+            </div>
+            <input id="managerStartTime" type="hidden" name="start_time" data-shift-value>
+            <p data-picker-error class="mt-1 text-[10px] text-rose-500" hidden></p>
         </div>
-        <div>
-            <label for="managerEndTime" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Konec směny</label>
-            <input id="managerEndTime" type="datetime-local" name="end_time" required
-                   class="w-full px-3 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
+        <div data-manager-shift-datetime="end" class="relative">
+            <label for="managerEndDisplay" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Konec směny</label>
+            <button id="managerEndDisplay" type="button" data-toggle-shift-picker aria-expanded="false" aria-label="Otevřít kalendář konce směny" aria-controls="managerEndPicker" class="manager-datetime-trigger">
+                <span data-shift-display>DD.MM.RRRR HH:mm</span>
+                <svg class="manager-datetime-trigger-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"></path></svg>
+            </button>
+            <input type="hidden" data-shift-date>
+            <div id="managerEndPicker" data-shift-picker class="manager-datetime-picker" hidden>
+                <div class="manager-calendar-header">
+                    <button type="button" data-month-prev aria-label="Předchozí měsíc">‹</button>
+                    <strong data-month-label></strong>
+                    <button type="button" data-month-next aria-label="Následující měsíc">›</button>
+                </div>
+                <div class="manager-calendar-grid manager-calendar-weekdays" aria-hidden="true"><span>Po</span><span>Út</span><span>St</span><span>Čt</span><span>Pá</span><span>So</span><span>Ne</span></div>
+                <div data-calendar-days class="manager-calendar-grid"></div>
+                <label class="manager-calendar-time-label" for="managerEndHour">Čas (24 hodin)</label>
+                <div class="grid grid-cols-2 gap-2">
+                    <select id="managerEndHour" data-shift-hour aria-label="Hodina konce směny" class="w-full px-2 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"><option value="" disabled selected hidden>HH</option></select>
+                    <select id="managerEndMinute" data-shift-minute aria-label="Minuta konce směny" class="w-full px-2 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"><option value="" disabled selected hidden>mm</option></select>
+                </div>
+                <div class="manager-calendar-footer"><button type="button" data-close-shift-picker>Hotovo</button></div>
+            </div>
+            <input id="managerEndTime" type="hidden" name="end_time" data-shift-value>
+            <p id="managerShiftEndLimit" class="mt-1 text-[10px] text-slate-500 dark:text-slate-400">Maximální délka směny je 12 hodin.</p>
+            <p data-picker-error class="mt-1 text-[10px] text-rose-500" hidden></p>
         </div>
         <div>
             <label for="managerPosition" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Pozice</label>
-            <select id="managerPosition" name="position" class="w-full px-3 py-2 rounded-md border text-xs dark:bg-slate-800">
-                <option value="">Bez pozice</option>
-                {% for position in positions %}<option value="{{ position.id }}">{{ position.name }}</option>{% endfor %}
-            </select>
+            <div class="manager-position-control">
+                <select id="managerPosition" name="position" class="manager-position-select">
+                    <option value="">Bez pozice</option>
+                    {% for position in positions %}<option value="{{ position.id }}">{{ position.name }}</option>{% endfor %}
+                </select>
+                <svg class="manager-position-chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6"></path></svg>
+            </div>
         </div>
         <div>
             <label for="managerNote" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">Poznámka</label>
             <input id="managerNote" type="text" name="note" placeholder="Např. Ranní směna"
                    class="w-full px-3 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
         </div>
-        <div>
+        <div class="manager-create-submit">
             <button type="submit"
                     class="w-full px-4 py-2 rounded-md bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs">
                 + Vytvořit směnu
@@ -115,7 +159,10 @@
                     <span class="font-semibold text-slate-900 dark:text-white">{{ req.accepted_by.username }}</span>
                     <span class="text-slate-500 dark:text-slate-400">chce převzít směnu od</span>
                     <span class="font-semibold text-slate-900 dark:text-white">{{ req.offered_by.username }}</span>
-                    <span class="text-slate-600 dark:text-slate-300 ml-1">({{ req.shift.start_time|date:"d.m.Y H:i" }} – {{ req.shift.end_time|date:"H:i" }})</span>
+                    <span class="text-slate-600 dark:text-slate-300 ml-1">({{ req.shift.time_range }})</span>
+                    {% if req.offered_shift %}
+                    <div class="mt-1 text-[11px] text-indigo-700 dark:text-indigo-300">Protisměna: {{ req.offered_shift.time_range }} ({{ req.accepted_by.username }})</div>
+                    {% endif %}
                 </div>
                 <div class="flex items-center gap-2">
                     <form method="post" action="{% url 'approve_request' req.id %}" class="inline"
@@ -143,9 +190,31 @@
         </summary>
         <div class="manager-collapsible-body">
 
+    {% if manager_company %}
+    <form method="get" action="{% url 'dashboard' %}" class="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 md:grid-cols-6 gap-2 text-xs" aria-label="Filtrovat směny týmu">
+        <label class="sr-only" for="managerDateFrom">Od data</label>
+        <input id="managerDateFrom" lang="cs-CZ" type="date" name="manager_date_from" value="{{ request.GET.manager_date_from }}" aria-label="Směny od data" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+        <label class="sr-only" for="managerDateTo">Do data</label>
+        <input id="managerDateTo" lang="cs-CZ" type="date" name="manager_date_to" value="{{ request.GET.manager_date_to }}" aria-label="Směny do data" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+        <label class="sr-only" for="managerEmployeeFilter">Zaměstnanec</label>
+        <select id="managerEmployeeFilter" name="manager_employee" aria-label="Zaměstnanec" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+            <option value="">Všichni zaměstnanci</option>
+            {% for emp in company_employees %}<option value="{{ emp.id }}" {% if request.GET.manager_employee == emp.id|stringformat:"s" %}selected{% endif %}>{{ emp.get_full_name|default:emp.username }}</option>{% endfor %}
+        </select>
+        <label class="sr-only" for="managerPositionFilter">Pozice</label>
+        <select id="managerPositionFilter" name="manager_position" aria-label="Pracovní pozice" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+            <option value="">Všechny pozice</option>
+            {% for position in positions %}<option value="{{ position.id }}" {% if request.GET.manager_position == position.id|stringformat:"s" %}selected{% endif %}>{{ position.name }}</option>{% endfor %}
+        </select>
+        <button class="px-3 py-1.5 rounded bg-slate-900 text-white">Filtrovat směny</button>
+        {% if manager_shift_filters_active %}<a href="{% url 'dashboard' %}#section-manager" class="px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-center">Zrušit filtry</a>{% endif %}
+    </form>
+    {% endif %}
+
     {% if company_shifts %}
     <div class="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800">
-        <strong class="text-xs">Správa a přesun směn</strong>
+        <strong class="text-xs">Správa a přesun směn ({{ company_shifts_total }})</strong>
+        {% if company_shifts_total > 50 %}<p class="mt-1 text-[11px] text-slate-500">Zobrazeno prvních 50 směn. Pro upřesnění použijte filtry výše.</p>{% endif %}
         <div class="mt-2 space-y-2">
             {% for shift in company_shifts %}
             <form method="post" action="{% url 'update_shift' shift.id %}" class="grid md:grid-cols-6 gap-2 text-xs">
@@ -153,8 +222,8 @@
                 <select name="employee_id" class="px-2 py-1 border rounded dark:bg-slate-800">
                     {% for emp in company_employees %}{% if emp.is_active %}<option value="{{ emp.id }}" {% if emp.id == shift.user_id %}selected{% endif %}>{{ emp.get_full_name|default:emp.username }}</option>{% endif %}{% endfor %}
                 </select>
-                <input type="datetime-local" name="start_time" value="{{ shift.start_time|date:'Y-m-d\TH:i' }}" class="px-2 py-1 border rounded dark:bg-slate-800">
-                <input type="datetime-local" name="end_time" value="{{ shift.end_time|date:'Y-m-d\TH:i' }}" class="px-2 py-1 border rounded dark:bg-slate-800">
+                <input lang="cs-CZ" type="text" name="start_time" value="{{ shift.start_time|date:'d.m.Y H:i' }}" placeholder="DD.MM.RRRR HH:mm" title="Datum a 24hodinový čas, například 24.12.2026 19:30" maxlength="16" class="px-2 py-1 border rounded dark:bg-slate-800">
+                <input lang="cs-CZ" type="text" name="end_time" value="{{ shift.end_time|date:'d.m.Y H:i' }}" placeholder="DD.MM.RRRR HH:mm" title="Datum a 24hodinový čas, například 25.12.2026 07:30" maxlength="16" class="px-2 py-1 border rounded dark:bg-slate-800">
                 <input name="note" value="{{ shift.note }}" class="px-2 py-1 border rounded dark:bg-slate-800">
                 <select name="position" class="px-2 py-1 border rounded dark:bg-slate-800">
                     <option value="">Bez pozice</option>
@@ -166,6 +235,8 @@
             {% endfor %}
         </div>
     </div>
+    {% elif manager_shift_filters_active %}
+    <p class="px-4 sm:px-5 py-3 text-xs text-slate-500">Filtrům neodpovídají žádné nadcházející směny.</p>
     {% endif %}
 
     <div class="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800 grid md:grid-cols-2 gap-4">

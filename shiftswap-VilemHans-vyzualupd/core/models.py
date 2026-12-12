@@ -1,3 +1,5 @@
+from datetime import timedelta, timezone as datetime_timezone
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
 from django.contrib.auth.models import User
@@ -56,6 +58,21 @@ class Shift(models.Model):
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='assigned')
     position = models.ForeignKey(Position, on_delete=models.SET_NULL, null=True, blank=True, related_name='shifts')
 
+    def clean(self):
+        super().clean()
+        if self.start_time and self.end_time and self.end_time > self.start_time:
+            elapsed = self.end_time.astimezone(datetime_timezone.utc) - self.start_time.astimezone(datetime_timezone.utc)
+            if elapsed > timedelta(hours=12):
+                raise ValidationError({'end_time': "Délka směny nesmí přesáhnout 12 hodin."})
+
+    @property
+    def time_range(self):
+        start = timezone.localtime(self.start_time)
+        end = timezone.localtime(self.end_time)
+        start_label = start.strftime('%d.%m.%Y %H:%M')
+        end_label = end.strftime('%d.%m.%Y %H:%M') if start.date() != end.date() else end.strftime('%H:%M')
+        return f"{start_label} – {end_label}"
+
     def __str__(self):
         return f"Směna: {self.user.username} ({self.start_time.strftime('%d.%m. %H:%M')})"
 
@@ -103,10 +120,8 @@ class ShiftRequest(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.shift_summary and self.shift_id:
-            start = timezone.localtime(self.shift.start_time).strftime('%d.%m.%Y %H:%M')
-            end = timezone.localtime(self.shift.end_time).strftime('%H:%M')
             note = f" ({self.shift.note})" if self.shift.note else ''
-            self.shift_summary = f"{start} – {end}{note}"[:255]
+            self.shift_summary = f"{self.shift.time_range}{note}"[:255]
         super().save(*args, **kwargs)
 
 
@@ -126,6 +141,7 @@ class ShiftSwapLog(models.Model):
     ACTION_CHOICES = (
         ('approved', 'Výměna schválena'),
         ('rejected', 'Žádost zamítnuta'),
+        ('cancelled_request', 'Žádost zrušena po potvrzení'),
         ('offered', 'Nabídnuto na burzu'),
         ('cancelled_offer', 'Nabídka stažena'),
         ('created', 'Směna vytvořena manažerem'),
