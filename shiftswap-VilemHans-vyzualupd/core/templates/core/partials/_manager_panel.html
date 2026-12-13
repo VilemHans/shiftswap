@@ -306,7 +306,7 @@
         <div class="manager-collapsible-body">
 
     {% if manager_company %}
-    <form method="get" action="{% url 'dashboard' %}" class="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 md:grid-cols-6 gap-2 text-xs" aria-label="Filtrovat směny týmu">
+    <form method="get" action="{% url 'dashboard' %}" class="manager-team-filter-form p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 md:grid-cols-6 gap-2 text-xs" aria-label="Filtrovat směny týmu">
         <div class="manager-date-filter-range col-span-2 md:col-span-2" data-manager-date-range>
             <div class="manager-filter-date-picker" data-eu-date-picker data-date-role="start">
                 <span>Od data</span>
@@ -355,7 +355,7 @@
             <option value="">Všechny pozice</option>
             {% for position in positions %}<option value="{{ position.id }}" {% if request.GET.manager_position == position.id|stringformat:"s" %}selected{% endif %}>{{ position.name }}</option>{% endfor %}
         </select>
-        <div class="col-span-2 md:col-span-6 flex justify-end gap-2 pt-1">
+        <div class="manager-team-filter-actions col-span-2 md:col-span-6 flex justify-end gap-2 pt-1">
             {% if manager_shift_filters_active or manager_date_range_error %}<a href="{% url 'dashboard' %}?manager_shifts_page=1#manager-shifts" class="inline-flex items-center px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition">Vymazat filtry</a>{% endif %}
             <button class="inline-flex items-center px-3 py-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition">Použít filtry</button>
         </div>

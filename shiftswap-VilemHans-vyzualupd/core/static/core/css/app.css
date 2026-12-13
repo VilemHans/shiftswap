@@ -1170,7 +1170,31 @@ html:not(.dark) .fc .fc-day-today {
     font-weight: 700;
 }
 .dark .manager-filter-date-picker > span { color: #94a3b8; }
-.manager-filter-date-picker .manager-datetime-trigger { min-height: 2.55rem; font-size: 0.7rem; }
+.manager-team-filter-form select,
+.manager-team-filter-form .manager-filter-date-picker .manager-datetime-trigger,
+.manager-team-filter-actions > a,
+.manager-team-filter-actions > button {
+    box-sizing: border-box;
+    height: 2.5rem;
+    min-height: 2.5rem;
+    align-self: end;
+}
+.manager-team-filter-form select {
+    padding: 0 0.6rem;
+    font-size: 0.7rem;
+}
+.manager-filter-date-picker .manager-datetime-trigger {
+    padding: 0 0.65rem;
+    font-size: 0.7rem;
+}
+.manager-team-filter-actions {
+    align-items: end;
+    padding-top: 0;
+}
+.manager-team-filter-actions > a,
+.manager-team-filter-actions > button {
+    padding: 0 0.75rem;
+}
 .manager-filter-date-picker .manager-datetime-picker { top: calc(100% + 0.35rem); }
 
 @media (max-width: 1023px) {
