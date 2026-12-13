@@ -710,8 +710,339 @@ function initManagerShiftDateTime() {
     update();
 }
 
+function initShiftTemplateTimePickers() {
+    const pickers = Array.from(document.querySelectorAll('[data-template-time-picker]'));
+    if (!pickers.length) return;
+    const forms = new Set(pickers.map(picker => picker.closest('form')));
+    const startPicker = pickers.find(picker => picker.dataset.templateTimeRole === 'start');
+    const endPicker = pickers.find(picker => picker.dataset.templateTimeRole === 'end');
+    const maxShiftMinutes = 12 * 60;
+
+    const pad = value => String(value).padStart(2, '0');
+    const selectedMinutes = picker => {
+        if (!picker) return null;
+        const hour = picker.querySelector('[data-template-hour]').value;
+        const minute = picker.querySelector('[data-template-minute]').value;
+        return hour && minute ? Number(hour) * 60 + Number(minute) : null;
+    };
+    const durationAllowed = (startMinutes, endMinutes) => {
+        if (startMinutes === null || endMinutes === null) return true;
+        let duration = endMinutes - startMinutes;
+        if (duration <= 0) duration += 24 * 60;
+        return duration > 0 && duration <= maxShiftMinutes;
+    };
+    const clampEndToLegalMaximum = (force = false) => {
+        const startMinutes = selectedMinutes(startPicker);
+        const endMinutes = selectedMinutes(endPicker);
+        if (startMinutes === null || endMinutes === null || durationAllowed(startMinutes, endMinutes)) return false;
+        if (
+            !force
+            && endMinutes === startMinutes
+            && endPicker.dataset.hourAwaitingMinute === 'true'
+        ) return false;
+
+        const cappedMinutes = (startMinutes + maxShiftMinutes) % (24 * 60);
+        const cappedHour = pad(Math.floor(cappedMinutes / 60));
+        const cappedMinute = pad(cappedMinutes % 60);
+        endPicker.querySelector('[data-template-hour]').value = cappedHour;
+        endPicker.querySelector('[data-template-minute]').value = cappedMinute;
+        endPicker.dataset.minuteManuallyChosen = 'true';
+        const value = `${cappedHour}:${cappedMinute}`;
+        endPicker.querySelector('input[type="hidden"]').value = value;
+        const display = endPicker.querySelector('[data-template-time-display]');
+        display.textContent = value;
+        display.classList.remove('is-placeholder');
+        endPicker.querySelector('[data-template-time-error]').hidden = true;
+        return true;
+    };
+    const close = picker => {
+        picker.querySelector('[data-template-time-panel]').hidden = true;
+        picker.querySelector('[data-template-time-trigger]').setAttribute('aria-expanded', 'false');
+    };
+    const refreshEndChoices = () => {
+        if (!endPicker) return;
+        clampEndToLegalMaximum();
+        const startMinutes = selectedMinutes(startPicker);
+        const endHour = endPicker.querySelector('[data-template-hour]');
+        const endMinute = endPicker.querySelector('[data-template-minute]');
+        Array.from(endHour.options).forEach(option => {
+            if (!option.value) return;
+            const hour = Number(option.value);
+            const hasValidMinute = Array.from({length: 60}, (_, minute) => minute).some(minute =>
+                durationAllowed(startMinutes, hour * 60 + minute)
+            );
+            option.disabled = startMinutes !== null && !hasValidMinute;
+        });
+        endMinute.disabled = !endHour.value;
+    };
+    const save = picker => {
+        if (picker === endPicker) {
+            clampEndToLegalMaximum(true);
+            picker.dataset.hourAwaitingMinute = 'false';
+        }
+        const hidden = picker.querySelector('input[type="hidden"]');
+        const hour = picker.querySelector('[data-template-hour]').value;
+        const minute = picker.querySelector('[data-template-minute]').value;
+        const error = picker.querySelector('[data-template-time-error]');
+        if (!hour || !minute) {
+            error.textContent = 'Vyberte hodinu i minutu.';
+            error.hidden = false;
+            picker.querySelector('[data-template-time-panel]').hidden = false;
+            picker.querySelector('[data-template-time-trigger]').setAttribute('aria-expanded', 'true');
+            return false;
+        }
+        hidden.value = `${hour}:${minute}`;
+        const display = picker.querySelector('[data-template-time-display]');
+        display.textContent = hidden.value;
+        display.classList.remove('is-placeholder');
+        error.hidden = true;
+        close(picker);
+        return true;
+    };
+
+    pickers.forEach(picker => {
+        const hidden = picker.querySelector('input[type="hidden"]');
+        const trigger = picker.querySelector('[data-template-time-trigger]');
+        const panel = picker.querySelector('[data-template-time-panel]');
+        const hourSelect = picker.querySelector('[data-template-hour]');
+        const minuteSelect = picker.querySelector('[data-template-minute]');
+        const current = /^(\d{2}):(\d{2})$/.exec(hidden.value || '');
+        for (let hour = 0; hour < 24; hour += 1) {
+            const option = document.createElement('option');
+            option.value = pad(hour);
+            option.textContent = pad(hour);
+            hourSelect.append(option);
+        }
+        for (let minute = 0; minute < 60; minute += 1) {
+            const option = document.createElement('option');
+            option.value = pad(minute);
+            option.textContent = pad(minute);
+            minuteSelect.append(option);
+        }
+        if (current) {
+            hourSelect.value = current[1];
+            minuteSelect.value = current[2];
+            minuteSelect.disabled = false;
+            picker.dataset.minuteManuallyChosen = 'true';
+            const display = picker.querySelector('[data-template-time-display]');
+            display.textContent = hidden.value;
+            display.classList.remove('is-placeholder');
+        }
+        trigger.addEventListener('click', () => {
+            pickers.filter(other => other !== picker).forEach(close);
+            panel.hidden = !panel.hidden;
+            trigger.setAttribute('aria-expanded', String(!panel.hidden));
+            if (!panel.hidden) hourSelect.focus();
+        });
+        picker.querySelector('[data-template-time-done]').addEventListener('click', () => save(picker));
+        hourSelect.addEventListener('change', () => {
+            if (hourSelect.value) {
+                minuteSelect.disabled = false;
+                if (picker.dataset.minuteManuallyChosen !== 'true') minuteSelect.value = '00';
+                if (picker === endPicker) picker.dataset.hourAwaitingMinute = 'true';
+            } else {
+                minuteSelect.disabled = true;
+                if (picker === endPicker) picker.dataset.hourAwaitingMinute = 'false';
+            }
+            picker.querySelector('[data-template-time-error]').hidden = true;
+            if (picker === startPicker) refreshEndChoices();
+            if (picker === endPicker) refreshEndChoices();
+        });
+        minuteSelect.addEventListener('change', () => {
+            if (minuteSelect.value) picker.dataset.minuteManuallyChosen = 'true';
+            if (picker === endPicker) picker.dataset.hourAwaitingMinute = 'false';
+            picker.querySelector('[data-template-time-error]').hidden = true;
+            if (picker === startPicker) refreshEndChoices();
+            if (picker === endPicker) refreshEndChoices();
+        });
+    });
+
+    refreshEndChoices();
+
+    forms.forEach(form => form.addEventListener('submit', event => {
+        const formPickers = Array.from(event.currentTarget.querySelectorAll('[data-template-time-picker]'));
+        const invalidPicker = formPickers.find(item => !save(item));
+        if (invalidPicker) {
+            event.preventDefault();
+            invalidPicker.querySelector('[data-template-time-trigger]').focus();
+        }
+    }));
+
+    document.addEventListener('click', event => {
+        pickers.forEach(picker => {
+            if (!picker.contains(event.target)) close(picker);
+        });
+    });
+}
+
+function initEuropeanTemplateDatePickers() {
+    const pickers = Array.from(document.querySelectorAll('[data-eu-date-picker]'));
+    if (!pickers.length) return;
+
+    const pad = value => String(value).padStart(2, '0');
+    const parseIso = value => {
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || '');
+        if (!match) return null;
+        const parts = {year: Number(match[1]), month: Number(match[2]), day: Number(match[3])};
+        const check = new Date(Date.UTC(parts.year, parts.month - 1, parts.day));
+        if (check.getUTCFullYear() !== parts.year || check.getUTCMonth() !== parts.month - 1 || check.getUTCDate() !== parts.day) return null;
+        parts.iso = `${parts.year}-${pad(parts.month)}-${pad(parts.day)}`;
+        return parts;
+    };
+    const isoFor = parts => `${parts.year}-${pad(parts.month)}-${pad(parts.day)}`;
+    const formatDate = parts => `${pad(parts.day)}.${pad(parts.month)}.${parts.year}`;
+    const todayIso = () => {
+        if (window.luxon && window.luxon.DateTime) return window.luxon.DateTime.now().setZone('Europe/Prague').toISODate();
+        const values = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+            year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Europe/Prague'
+        }).formatToParts(new Date()).map(part => [part.type, part.value]));
+        return `${values.year}-${values.month}-${values.day}`;
+    };
+    const addDays = (iso, amount) => {
+        const parts = parseIso(iso);
+        if (!parts) return '';
+        const date = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + amount));
+        return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+    };
+    const today = todayIso();
+    const valueOf = picker => picker.querySelector('[data-eu-date-value]').value;
+    const setValue = (picker, iso) => {
+        picker.querySelector('[data-eu-date-value]').value = iso;
+        const parts = parseIso(iso);
+        picker.querySelector('[data-eu-date-display]').textContent = parts ? formatDate(parts) : 'DD.MM.RRRR';
+    };
+    const close = picker => {
+        picker.querySelector('[data-eu-date-panel]').hidden = true;
+        picker.querySelector('[data-eu-date-trigger]').setAttribute('aria-expanded', 'false');
+    };
+    const rangeGroup = picker => picker.closest('[data-template-date-range], [data-manager-date-range]');
+    const isManagerDateFilter = picker => Boolean(picker.closest('[data-manager-date-range]'));
+    const startFor = picker => rangeGroup(picker)?.querySelector('[data-date-role="start"]');
+    const allowed = (picker, iso) => {
+        const groupStart = startFor(picker);
+        const role = picker.dataset.dateRole;
+        const managerFilter = isManagerDateFilter(picker);
+        if (role === 'start') return managerFilter || iso >= today;
+        const start = groupStart ? valueOf(groupStart) : (managerFilter ? '' : today);
+        if (managerFilter) return !start || iso >= start;
+        return iso >= start && iso <= addDays(start, 83);
+    };
+    const monthIndex = parts => parts.year * 12 + parts.month - 1;
+    const monthForIndex = index => ({year: Math.floor(index / 12), month: index % 12 + 1});
+
+    pickers.forEach(picker => {
+        const selected = parseIso(valueOf(picker)) || (isManagerDateFilter(picker) ? null : parseIso(today));
+        const initialMonth = selected || parseIso(today);
+        picker.dataset.currentYear = String(initialMonth.year);
+        picker.dataset.currentMonth = String(initialMonth.month);
+        setValue(picker, selected ? selected.iso : '');
+    });
+
+    const render = picker => {
+        const panel = picker.querySelector('[data-eu-date-panel]');
+        const year = Number(picker.dataset.currentYear);
+        const month = Number(picker.dataset.currentMonth);
+        const selected = parseIso(valueOf(picker));
+        const label = panel.querySelector('[data-eu-month-label]');
+        label.textContent = new Intl.DateTimeFormat('cs-CZ', {month: 'long', year: 'numeric', timeZone: 'UTC'})
+            .format(new Date(Date.UTC(year, month - 1, 1)));
+        const days = panel.querySelector('[data-eu-calendar-days]');
+        days.replaceChildren();
+        const firstWeekday = (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7;
+        const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+        for (let empty = 0; empty < firstWeekday; empty += 1) {
+            const spacer = document.createElement('span');
+            spacer.className = 'manager-calendar-empty';
+            days.append(spacer);
+        }
+        for (let day = 1; day <= daysInMonth; day += 1) {
+            const parts = {year, month, day};
+            parts.iso = isoFor(parts);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'manager-calendar-day';
+            button.textContent = String(day);
+            button.setAttribute('aria-label', formatDate(parts));
+            button.disabled = !allowed(picker, parts.iso);
+            if (selected && selected.iso === parts.iso) button.classList.add('is-selected');
+            if (parts.iso === today) button.classList.add('is-today');
+            button.addEventListener('click', () => {
+                setValue(picker, parts.iso);
+                if (picker.dataset.dateRole === 'start') {
+                    const endPicker = rangeGroup(picker).querySelector('[data-date-role="end"]');
+                    const currentEnd = valueOf(endPicker);
+                    if (isManagerDateFilter(picker)) {
+                        if (currentEnd && currentEnd < parts.iso) setValue(endPicker, '');
+                    } else {
+                        if (currentEnd < parts.iso) setValue(endPicker, parts.iso);
+                        else if (currentEnd > addDays(parts.iso, 83)) setValue(endPicker, addDays(parts.iso, 83));
+                    }
+                    render(endPicker);
+                }
+                close(picker);
+                render(picker);
+            });
+            days.append(button);
+        }
+
+        const previous = panel.querySelector('[data-eu-month-prev]');
+        const next = panel.querySelector('[data-eu-month-next]');
+        const currentIndex = monthIndex({year, month});
+        const managerFilter = isManagerDateFilter(picker);
+        const selectedStart = startFor(picker) ? valueOf(startFor(picker)) : '';
+        const minIso = picker.dataset.dateRole === 'start'
+            ? (managerFilter ? '' : today)
+            : (selectedStart || (managerFilter ? '' : today));
+        const maxIso = picker.dataset.dateRole === 'start' || managerFilter ? '' : addDays(minIso, 83);
+        const minParts = parseIso(minIso);
+        const maxParts = maxIso ? parseIso(maxIso) : null;
+        previous.disabled = minParts ? currentIndex <= monthIndex(minParts) : false;
+        next.disabled = maxParts ? currentIndex >= monthIndex(maxParts) : false;
+    };
+
+    pickers.forEach(picker => {
+        const trigger = picker.querySelector('[data-eu-date-trigger]');
+        const panel = picker.querySelector('[data-eu-date-panel]');
+        trigger.addEventListener('click', () => {
+            pickers.filter(other => other !== picker).forEach(close);
+            const selected = parseIso(valueOf(picker));
+            let current = selected || parseIso(today);
+            if (isManagerDateFilter(picker) && picker.dataset.dateRole === 'end') {
+                const start = parseIso(valueOf(startFor(picker)));
+                if (start && (!selected || selected.iso < start.iso)) current = start;
+            }
+            picker.dataset.currentYear = String(current.year);
+            picker.dataset.currentMonth = String(current.month);
+            panel.hidden = !panel.hidden;
+            trigger.setAttribute('aria-expanded', String(!panel.hidden));
+            if (!panel.hidden) render(picker);
+        });
+        panel.querySelector('[data-eu-month-prev]').addEventListener('click', () => {
+            const nextMonth = monthForIndex(monthIndex({year: Number(picker.dataset.currentYear), month: Number(picker.dataset.currentMonth)}) - 1);
+            picker.dataset.currentYear = String(nextMonth.year);
+            picker.dataset.currentMonth = String(nextMonth.month);
+            render(picker);
+        });
+        panel.querySelector('[data-eu-month-next]').addEventListener('click', () => {
+            const nextMonth = monthForIndex(monthIndex({year: Number(picker.dataset.currentYear), month: Number(picker.dataset.currentMonth)}) + 1);
+            picker.dataset.currentYear = String(nextMonth.year);
+            picker.dataset.currentMonth = String(nextMonth.month);
+            render(picker);
+        });
+        panel.querySelector('[data-eu-date-done]').addEventListener('click', () => close(picker));
+    });
+
+    document.addEventListener('click', event => {
+        pickers.forEach(picker => {
+            if (!picker.contains(event.target)) close(picker);
+        });
+    });
+}
+
 document.addEventListener('DOMContentLoaded', function() {
     initManagerShiftDateTime();
+    initShiftTemplateTimePickers();
+    initEuropeanTemplateDatePickers();
     const drawerOverlay = document.getElementById('drawerOverlay');
     const drawerToggleBtn = document.getElementById('drawerToggleBtn');
     const drawerCloseBtn = document.getElementById('drawerCloseBtn');

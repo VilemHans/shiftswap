@@ -247,6 +247,9 @@
                             {{ shifts_total }} směn
                         </span>
                     {% endif %}
+                    <a href="{% url 'export_calendar_ics' %}" class="px-2.5 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800">
+                        Stáhnout kalendář (.ics)
+                    </a>
                 </div>
 
                 {% if shifts %}
@@ -340,6 +343,7 @@
                         <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Všechny nadcházející směny se zobrazí zde.</p>
                     </div>
                 {% endif %}
+
             </section>
 
             <!-- 2. SEKCE: BURZA SMĚN -->
@@ -365,17 +369,19 @@
 
                 <form method="get" class="p-3 border-b border-slate-100 dark:border-slate-800 grid grid-cols-2 md:grid-cols-6 gap-2 text-xs" aria-label="Filtrovat burzu směn">
                     <label class="sr-only" for="marketDateFrom">Od data</label>
-                    <input id="marketDateFrom" lang="cs-CZ" type="date" name="date_from" value="{{ request.GET.date_from }}" aria-label="Směny od data" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+                    <input id="marketDateFrom" type="text" inputmode="numeric" placeholder="Od · DD.MM.RRRR" name="date_from" value="{{ request.GET.date_from }}" aria-label="Směny od data" class="px-2 py-1.5 border rounded dark:bg-slate-800">
                     <label class="sr-only" for="marketDateTo">Do data</label>
-                    <input id="marketDateTo" lang="cs-CZ" type="date" name="date_to" value="{{ request.GET.date_to }}" aria-label="Směny do data" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+                    <input id="marketDateTo" type="text" inputmode="numeric" placeholder="Do · DD.MM.RRRR" name="date_to" value="{{ request.GET.date_to }}" aria-label="Směny do data" class="px-2 py-1.5 border rounded dark:bg-slate-800">
                     <label class="sr-only" for="marketPosition">Pracovní pozice</label>
                     <select id="marketPosition" name="position" aria-label="Pracovní pozice" class="px-2 py-1.5 border rounded dark:bg-slate-800">
                         <option value="">Všechny pozice</option>
                         {% for position in positions %}<option value="{{ position.id }}" {% if request.GET.position == position.id|stringformat:"s" %}selected{% endif %}>{{ position.name }}</option>{% endfor %}
                     </select>
                     <label class="flex items-center gap-2 px-2"><input type="checkbox" name="hide_conflicts" value="1" {% if request.GET.hide_conflicts %}checked{% endif %}> Skrýt kolize</label>
-                    <button class="px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs">Filtrovat</button>
-                    {% if market_filters_active %}<a href="{% url 'dashboard' %}#section-market" class="px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-center">Zrušit filtry</a>{% endif %}
+                    <div class="col-span-2 md:col-span-6 flex justify-end gap-2 pt-1">
+                        {% if market_filters_active %}<a href="{% url 'dashboard' %}#section-market" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition">Vymazat filtry</a>{% endif %}
+                        <button class="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition">Použít filtry</button>
+                    </div>
                 </form>
                 {% if market_shifts %}
                     <div class="divide-y divide-slate-100 dark:divide-slate-800">

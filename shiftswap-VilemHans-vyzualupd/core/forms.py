@@ -5,10 +5,17 @@ from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.utils import timezone
-from datetime import timedelta, timezone as datetime_timezone
-from .models import Company, Position, Profile, Shift, get_company_login_name
-
-MAX_SHIFT_HOURS = 12
+from datetime import datetime, time, timedelta, timezone as datetime_timezone
+from .models import (
+    Company,
+    Position,
+    Profile,
+    Shift,
+    ShiftTemplate,
+    MAX_SHIFT_HOURS,
+    clamp_shift_end_time,
+    get_company_login_name,
+)
 
 
 class CompanyAuthenticationForm(AuthenticationForm):
@@ -222,6 +229,88 @@ def has_weekly_limit_violation(user, start_time, end_time, exclude_shift_id=None
     return False
 
 
+class ShiftTemplateForm(forms.Form):
+    name = forms.CharField(max_length=100, label='Název šablony')
+    employee_id = forms.ModelChoiceField(queryset=User.objects.none(), label='Zaměstnanec')
+    weekdays = forms.TypedMultipleChoiceField(
+        choices=ShiftTemplate.WEEKDAY_CHOICES,
+        coerce=int,
+        label='Dny v týdnu',
+        widget=forms.CheckboxSelectMultiple,
+    )
+    start_time = forms.TimeField(
+        label='Začátek',
+        required=False,
+        input_formats=['%H:%M'],
+        error_messages={'invalid': 'Vyberte čas začátku v 24hodinovém formátu.'},
+        widget=forms.HiddenInput,
+    )
+    end_time = forms.TimeField(
+        label='Konec',
+        required=False,
+        input_formats=['%H:%M'],
+        error_messages={'invalid': 'Vyberte čas konce v 24hodinovém formátu.'},
+        widget=forms.HiddenInput,
+    )
+    position = forms.ModelChoiceField(queryset=Position.objects.none(), required=False, label='Pozice')
+    note = forms.CharField(max_length=255, required=False, label='Poznámka')
+
+    def __init__(self, *args, manager_profile=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.manager_profile = manager_profile
+        for field in self.fields.values():
+            field.widget.attrs.update({
+                'class': (
+                    'accent-indigo-600'
+                    if isinstance(field.widget, forms.CheckboxSelectMultiple)
+                    else 'w-full px-2 py-1.5 border rounded dark:bg-slate-800'
+                ),
+            })
+        if manager_profile and manager_profile.company:
+            company = manager_profile.company
+            self.fields['employee_id'].queryset = User.objects.filter(
+                profile__company=company,
+                profile__is_active=True,
+                is_active=True,
+            ).order_by('profile__login_name')
+            self.fields['position'].queryset = Position.objects.filter(company=company)
+
+    def clean_name(self):
+        return self.cleaned_data['name'].strip()
+
+    def clean_note(self):
+        return self.cleaned_data.get('note', '').strip()
+
+    def clean_weekdays(self):
+        return sorted(set(self.cleaned_data['weekdays']))
+
+    def clean(self):
+        cleaned_data = super().clean()
+        start_time = cleaned_data.get('start_time')
+        end_time = cleaned_data.get('end_time')
+        employee = cleaned_data.get('employee_id')
+        position = cleaned_data.get('position')
+        company = self.manager_profile.company if self.manager_profile else None
+        if not start_time:
+            self.add_error('start_time', 'Vyberte čas začátku.')
+        if not end_time:
+            self.add_error('end_time', 'Vyberte čas konce.')
+        if start_time and end_time:
+            duration = (datetime.combine(timezone.localdate(), end_time) - datetime.combine(timezone.localdate(), start_time))
+            if duration.total_seconds() <= 0:
+                duration += timedelta(days=1)
+            if duration > timedelta(hours=MAX_SHIFT_HOURS):
+                max_end = datetime.combine(timezone.localdate(), start_time) + timedelta(hours=MAX_SHIFT_HOURS)
+                cleaned_data['end_time'] = max_end.time()
+        if position and company and position.company_id != company.id:
+            self.add_error('position', 'Vybraná pozice nepatří do této provozovny.')
+        if position and employee and not employee.profile.positions.filter(id=position.id).exists():
+            self.add_error('position', f'{get_company_login_name(employee)} nemá kvalifikaci pro tuto pozici.')
+        if employee and (not employee.is_active or not employee.profile.is_active):
+            self.add_error('employee_id', 'Zaměstnanec nemá aktivní účet.')
+        return cleaned_data
+
+
 class ShiftCreateForm(forms.ModelForm):
     employee_id = forms.ModelChoiceField(
         queryset=User.objects.none(),
@@ -284,15 +373,14 @@ class ShiftCreateForm(forms.ModelForm):
         if end_dt <= start_dt:
             raise ValidationError("Konec směny musí být až po jejím začátku.")
 
-        if has_shift_length_violation(start_dt, end_dt):
-            raise ValidationError("Délka směny nesmí přesáhnout 12 hodin.")
+        end_dt = clamp_shift_end_time(start_dt, end_dt)
+        cleaned_data['end_time'] = end_dt
         if has_overlapping_shift(target_user, start_dt, end_dt):
             raise ValidationError(f"Zaměstnanec {get_company_login_name(target_user)} již má v tomto čase jinou směnu.")
         if has_rest_violation(target_user, start_dt, end_dt):
             raise ValidationError(f"Zaměstnanec {get_company_login_name(target_user)} by mezi směnami neměl dostatečný odpočinek.")
         if has_weekly_limit_violation(target_user, start_dt, end_dt):
             raise ValidationError(f"Zaměstnanec {get_company_login_name(target_user)} by překročil maximální týdenní dotace.")
-
         target_profile = getattr(target_user, 'profile', None)
         manager_company = self.manager_profile.company if self.manager_profile else None
         company = manager_company or (target_profile.company if target_profile else None) or Company.objects.first()

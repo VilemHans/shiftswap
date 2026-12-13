@@ -9,6 +9,19 @@ from django.utils import timezone
 from django.utils.crypto import get_random_string
 from django.utils.text import slugify
 
+MAX_SHIFT_HOURS = 12
+
+
+def clamp_shift_end_time(start_time, end_time):
+    if not start_time or not end_time or end_time <= start_time:
+        return end_time
+    elapsed = end_time.astimezone(datetime_timezone.utc) - start_time.astimezone(datetime_timezone.utc)
+    if elapsed <= timedelta(hours=MAX_SHIFT_HOURS):
+        return end_time
+    maximum_end_utc = start_time.astimezone(datetime_timezone.utc) + timedelta(hours=MAX_SHIFT_HOURS)
+    return maximum_end_utc.astimezone(end_time.tzinfo)
+
+
 # Model pro firmu / provozovnu
 class Company(models.Model):
     name = models.CharField(max_length=100, verbose_name="Název provozovny")
@@ -94,13 +107,24 @@ class Shift(models.Model):
     note = models.TextField(blank=True, verbose_name="Poznámka")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='assigned')
     position = models.ForeignKey(Position, on_delete=models.SET_NULL, null=True, blank=True, related_name='shifts')
+    reminder_sent_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['status', 'start_time'], name='shift_status_start_idx'),
+            models.Index(fields=['user', 'start_time', 'end_time'], name='shift_user_times_idx'),
+        ]
 
     def clean(self):
         super().clean()
-        if self.start_time and self.end_time and self.end_time > self.start_time:
-            elapsed = self.end_time.astimezone(datetime_timezone.utc) - self.start_time.astimezone(datetime_timezone.utc)
-            if elapsed > timedelta(hours=12):
-                raise ValidationError({'end_time': "Délka směny nesmí přesáhnout 12 hodin."})
+        self.end_time = clamp_shift_end_time(self.start_time, self.end_time)
+
+    def save(self, *args, **kwargs):
+        original_end_time = self.end_time
+        self.end_time = clamp_shift_end_time(self.start_time, self.end_time)
+        if self.end_time != original_end_time and kwargs.get('update_fields') is not None:
+            kwargs['update_fields'] = set(kwargs['update_fields']) | {'end_time'}
+        super().save(*args, **kwargs)
 
     @property
     def time_range(self):
@@ -173,6 +197,49 @@ class Notification(models.Model):
         ordering = ['-created_at']
 
 
+class ShiftTemplate(models.Model):
+    WEEKDAY_CHOICES = (
+        (0, 'Pondělí'),
+        (1, 'Úterý'),
+        (2, 'Středa'),
+        (3, 'Čtvrtek'),
+        (4, 'Pátek'),
+        (5, 'Sobota'),
+        (6, 'Neděle'),
+    )
+
+    company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='shift_templates')
+    employee = models.ForeignKey(User, on_delete=models.CASCADE, related_name='shift_templates')
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_shift_templates',
+    )
+    name = models.CharField(max_length=100)
+    weekdays = models.JSONField(default=list)
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    note = models.CharField(max_length=255, blank=True)
+    position = models.ForeignKey(Position, on_delete=models.SET_NULL, null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['start_time', 'name']
+        constraints = [
+            models.UniqueConstraint(fields=['company', 'name'], name='unique_company_shift_template_name'),
+        ]
+
+    def get_weekdays_display(self):
+        labels = dict(self.WEEKDAY_CHOICES)
+        return ', '.join(labels.get(int(day), '') for day in self.weekdays if int(day) in labels)
+
+    def __str__(self):
+        return self.name
+
+
 # Auditní log výměn a změn směn pro admina / manažera
 class ShiftSwapLog(models.Model):
     ACTION_CHOICES = (
@@ -183,6 +250,7 @@ class ShiftSwapLog(models.Model):
         ('cancelled_offer', 'Nabídka stažena'),
         ('created', 'Směna vytvořena manažerem'),
         ('edited', 'Směna upravena manažerem'),
+        ('deleted', 'Směna smazána manažerem'),
     )
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='swap_logs')
     shift = models.ForeignKey(Shift, on_delete=models.SET_NULL, null=True, blank=True, related_name='logs')

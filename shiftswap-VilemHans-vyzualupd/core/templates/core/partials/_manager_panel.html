@@ -109,6 +109,119 @@
     {% if manager_company %}
     <details class="manager-collapsible">
         <summary>
+            <span class="manager-collapsible-icon">↻</span>
+            <span><strong>Opakované směny a šablony</strong><small>Uložte týdenní vzor a vytvořte směny až na 12 týdnů</small></span>
+            <span class="manager-collapsible-toggle">Spravovat</span>
+        </summary>
+        <div class="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800">
+            <form method="post" action="{% url 'create_shift_template' %}" class="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+                {% csrf_token %}
+                <label class="space-y-1">Název {{ shift_template_form.name }}</label>
+                <label class="space-y-1">Zaměstnanec {{ shift_template_form.employee_id }}</label>
+                <div class="sm:col-span-2 lg:col-span-4">
+                    <span class="block mb-1">Dny v týdnu</span>
+                    <div class="flex flex-wrap gap-2">
+                        {% for value, label in shift_template_form.weekdays.field.choices %}
+                        <label class="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-slate-200 dark:border-slate-700">
+                            <input type="checkbox" name="weekdays" value="{{ value }}" class="accent-indigo-600">
+                            {{ label }}
+                        </label>
+                        {% endfor %}
+                    </div>
+                </div>
+                <label class="space-y-1">Pozice {{ shift_template_form.position }}</label>
+                <div class="space-y-1 relative" data-template-time-picker data-template-time-role="start">
+                    <span class="block">Začátek</span>
+                    {{ shift_template_form.start_time }}
+                    <button type="button" class="manager-datetime-trigger" data-template-time-trigger aria-expanded="false" aria-label="Vybrat čas začátku směny">
+                        <span data-template-time-display class="is-placeholder">HH:mm</span>
+                        <svg class="manager-datetime-trigger-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path stroke-linecap="round" stroke-linejoin="round" d="M12 7v5l3 2"></path></svg>
+                    </button>
+                    <div class="manager-datetime-picker template-time-picker" data-template-time-panel hidden>
+                        <label class="manager-calendar-time-label">Začátek směny (24 hodin)</label>
+                        <div class="grid grid-cols-2 gap-2">
+                            <select data-template-hour aria-label="Hodina začátku směny" class="w-full px-2 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"><option value="" disabled selected hidden>HH</option></select>
+                            <select data-template-minute aria-label="Minuta začátku směny" disabled class="w-full px-2 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"><option value="" disabled selected hidden>mm</option></select>
+                        </div>
+                        <div class="manager-calendar-footer"><button type="button" data-template-time-done>Hotovo</button></div>
+                    </div>
+                    <p class="text-[10px] text-rose-500" data-template-time-error hidden></p>
+                </div>
+                <div class="space-y-1 relative" data-template-time-picker data-template-time-role="end">
+                    <span class="block">Konec</span>
+                    {{ shift_template_form.end_time }}
+                    <button type="button" class="manager-datetime-trigger" data-template-time-trigger aria-expanded="false" aria-label="Vybrat čas konce směny">
+                        <span data-template-time-display class="is-placeholder">HH:mm</span>
+                        <svg class="manager-datetime-trigger-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path stroke-linecap="round" stroke-linejoin="round" d="M12 7v5l3 2"></path></svg>
+                    </button>
+                    <div class="manager-datetime-picker template-time-picker" data-template-time-panel hidden>
+                        <label class="manager-calendar-time-label">Konec směny (24 hodin)</label>
+                        <div class="grid grid-cols-2 gap-2">
+                            <select data-template-hour aria-label="Hodina konce směny" class="w-full px-2 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"><option value="" disabled selected hidden>HH</option></select>
+                            <select data-template-minute aria-label="Minuta konce směny" disabled class="w-full px-2 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"><option value="" disabled selected hidden>mm</option></select>
+                        </div>
+                        <div class="manager-calendar-footer"><button type="button" data-template-time-done>Hotovo</button></div>
+                    </div>
+                    <p class="text-[10px] text-rose-500" data-template-time-error hidden></p>
+                </div>
+                <p class="text-[10px] text-slate-500 sm:col-span-2 lg:col-span-4">Maximální délka směny je 12 hodin.</p>
+                <label class="space-y-1 sm:col-span-2">Poznámka {{ shift_template_form.note }}</label>
+                <button class="sm:col-span-2 lg:col-span-4 justify-self-start px-3 py-1.5 rounded bg-indigo-600 text-white">Uložit týdenní šablonu</button>
+            </form>
+            <div class="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
+                {% for template in shift_templates %}
+                <div class="py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+                    <div>
+                        <strong>{{ template.name }}</strong>
+                        <span class="text-slate-500">· {{ template.get_weekdays_display }} · {{ template.start_time|time:'H:i' }}–{{ template.end_time|time:'H:i' }} · {{ template.employee|company_login_name }}</span>
+                        {% if template.position %}<span class="text-slate-500">· {{ template.position.name }}</span>{% endif %}
+                    </div>
+                    <div class="flex flex-wrap items-end gap-2">
+                        <form method="post" action="{% url 'generate_template_shifts' template.id %}" class="flex flex-wrap items-end gap-2" data-template-date-range>
+                            {% csrf_token %}
+                            <div class="relative w-36" data-eu-date-picker data-date-role="start">
+                                <span class="block">Od</span>
+                                <input type="hidden" name="start_date" value="{{ today|date:'Y-m-d' }}" data-eu-date-value>
+                                <button type="button" class="manager-datetime-trigger" data-eu-date-trigger aria-expanded="false">
+                                    <span data-eu-date-display>{{ today|date:'d.m.Y' }}</span>
+                                    <svg class="manager-datetime-trigger-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"></path></svg>
+                                </button>
+                                <div class="manager-datetime-picker template-date-picker" data-eu-date-panel hidden>
+                                    <div class="manager-calendar-header"><button type="button" data-eu-month-prev aria-label="Předchozí měsíc">‹</button><strong data-eu-month-label></strong><button type="button" data-eu-month-next aria-label="Následující měsíc">›</button></div>
+                                    <div class="manager-calendar-grid manager-calendar-weekdays" aria-hidden="true"><span>Po</span><span>Út</span><span>St</span><span>Čt</span><span>Pá</span><span>So</span><span>Ne</span></div>
+                                    <div data-eu-calendar-days class="manager-calendar-grid"></div>
+                                    <div class="manager-calendar-footer"><button type="button" data-eu-date-done>Hotovo</button></div>
+                                </div>
+                            </div>
+                            <div class="relative w-36" data-eu-date-picker data-date-role="end">
+                                <span class="block">Do</span>
+                                <input type="hidden" name="end_date" value="{{ template_end_date|date:'Y-m-d' }}" data-eu-date-value>
+                                <button type="button" class="manager-datetime-trigger" data-eu-date-trigger aria-expanded="false">
+                                    <span data-eu-date-display>{{ template_end_date|date:'d.m.Y' }}</span>
+                                    <svg class="manager-datetime-trigger-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"></path></svg>
+                                </button>
+                                <div class="manager-datetime-picker template-date-picker" data-eu-date-panel hidden>
+                                    <div class="manager-calendar-header"><button type="button" data-eu-month-prev aria-label="Předchozí měsíc">‹</button><strong data-eu-month-label></strong><button type="button" data-eu-month-next aria-label="Následující měsíc">›</button></div>
+                                    <div class="manager-calendar-grid manager-calendar-weekdays" aria-hidden="true"><span>Po</span><span>Út</span><span>St</span><span>Čt</span><span>Pá</span><span>So</span><span>Ne</span></div>
+                                    <div data-eu-calendar-days class="manager-calendar-grid"></div>
+                                    <div class="manager-calendar-footer"><button type="button" data-eu-date-done>Hotovo</button></div>
+                                </div>
+                            </div>
+                            <button class="px-3 py-1.5 rounded bg-emerald-600 text-white">Naplánovat směny</button>
+                        </form>
+                        <form method="post" action="{% url 'delete_shift_template' template.id %}" data-confirm="Odstranit šablonu {{ template.name }}?">
+                            {% csrf_token %}<button class="px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-rose-600">Odstranit</button>
+                        </form>
+                    </div>
+                </div>
+                {% empty %}<p class="py-3 text-xs text-slate-500">Zatím nejsou uložené žádné týdenní šablony.</p>
+                {% endfor %}
+            </div>
+        </div>
+    </details>
+
+    <details class="manager-collapsible">
+        <summary>
             <span class="manager-collapsible-icon">⚙</span>
             <span><strong>Nastavení provozovny</strong><small>Pracovní pozice, odpočinek a limity hodin</small></span>
             <span class="manager-collapsible-toggle">Upravit</span>
@@ -184,7 +297,7 @@
     </div>
     {% endif %}
 
-    <details class="manager-collapsible manager-advanced">
+    <details class="manager-collapsible manager-advanced" {% if request.GET.manager_shifts_page or manager_shift_filters_active or manager_date_range_error %}open{% endif %}>
         <summary>
             <span class="manager-collapsible-icon">☷</span>
             <span><strong>Další správa týmu</strong><small>Úpravy směn, zaměstnanci, odpracované hodiny a historie</small></span>
@@ -194,53 +307,110 @@
 
     {% if manager_company %}
     <form method="get" action="{% url 'dashboard' %}" class="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 md:grid-cols-6 gap-2 text-xs" aria-label="Filtrovat směny týmu">
-        <label class="sr-only" for="managerDateFrom">Od data</label>
-        <input id="managerDateFrom" lang="cs-CZ" type="date" name="manager_date_from" value="{{ request.GET.manager_date_from }}" aria-label="Směny od data" class="px-2 py-1.5 border rounded dark:bg-slate-800">
-        <label class="sr-only" for="managerDateTo">Do data</label>
-        <input id="managerDateTo" lang="cs-CZ" type="date" name="manager_date_to" value="{{ request.GET.manager_date_to }}" aria-label="Směny do data" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+        <div class="manager-date-filter-range col-span-2 md:col-span-2" data-manager-date-range>
+            <div class="manager-filter-date-picker" data-eu-date-picker data-date-role="start">
+                <span>Od data</span>
+                <input type="hidden" name="manager_date_from" value="{{ manager_date_from|date:'Y-m-d' }}" data-eu-date-value>
+                <button type="button" class="manager-datetime-trigger" data-eu-date-trigger aria-expanded="false" aria-label="Vybrat datum začátku filtru">
+                    <span data-eu-date-display>DD.MM.RRRR</span>
+                    <svg class="manager-datetime-trigger-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"></path></svg>
+                </button>
+                <div class="manager-datetime-picker template-date-picker" data-eu-date-panel hidden>
+                    <div class="manager-calendar-header">
+                        <button type="button" data-eu-month-prev aria-label="Předchozí měsíc">‹</button>
+                        <strong data-eu-month-label></strong>
+                        <button type="button" data-eu-month-next aria-label="Další měsíc">›</button>
+                    </div>
+                    <div class="manager-calendar-weekdays grid grid-cols-7 text-center"><span>Po</span><span>Út</span><span>St</span><span>Čt</span><span>Pá</span><span>So</span><span>Ne</span></div>
+                    <div class="manager-calendar-grid" data-eu-calendar-days></div>
+                    <div class="manager-calendar-footer"><button type="button" data-eu-date-done>Hotovo</button></div>
+                </div>
+            </div>
+            <div class="manager-filter-date-picker" data-eu-date-picker data-date-role="end">
+                <span>Do data</span>
+                <input type="hidden" name="manager_date_to" value="{{ manager_date_to|date:'Y-m-d' }}" data-eu-date-value>
+                <button type="button" class="manager-datetime-trigger" data-eu-date-trigger aria-expanded="false" aria-label="Vybrat datum konce filtru">
+                    <span data-eu-date-display>DD.MM.RRRR</span>
+                    <svg class="manager-datetime-trigger-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"></path></svg>
+                </button>
+                <div class="manager-datetime-picker template-date-picker" data-eu-date-panel hidden>
+                    <div class="manager-calendar-header">
+                        <button type="button" data-eu-month-prev aria-label="Předchozí měsíc">‹</button>
+                        <strong data-eu-month-label></strong>
+                        <button type="button" data-eu-month-next aria-label="Další měsíc">›</button>
+                    </div>
+                    <div class="manager-calendar-weekdays grid grid-cols-7 text-center"><span>Po</span><span>Út</span><span>St</span><span>Čt</span><span>Pá</span><span>So</span><span>Ne</span></div>
+                    <div class="manager-calendar-grid" data-eu-calendar-days></div>
+                    <div class="manager-calendar-footer"><button type="button" data-eu-date-done>Hotovo</button></div>
+                </div>
+            </div>
+        </div>
         <label class="sr-only" for="managerEmployeeFilter">Zaměstnanec</label>
-        <select id="managerEmployeeFilter" name="manager_employee" aria-label="Zaměstnanec" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+        <select id="managerEmployeeFilter" name="manager_employee" aria-label="Zaměstnanec" class="px-2 py-1.5 border rounded dark:bg-slate-800 md:col-span-2">
             <option value="">Všichni zaměstnanci</option>
             {% for emp in company_employees %}<option value="{{ emp.id }}" {% if request.GET.manager_employee == emp.id|stringformat:"s" %}selected{% endif %}>{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp|company_login_name }}{% endif %}</option>{% endfor %}
         </select>
         <label class="sr-only" for="managerPositionFilter">Pozice</label>
-        <select id="managerPositionFilter" name="manager_position" aria-label="Pracovní pozice" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+        <select id="managerPositionFilter" name="manager_position" aria-label="Pracovní pozice" class="px-2 py-1.5 border rounded dark:bg-slate-800 md:col-span-2">
             <option value="">Všechny pozice</option>
             {% for position in positions %}<option value="{{ position.id }}" {% if request.GET.manager_position == position.id|stringformat:"s" %}selected{% endif %}>{{ position.name }}</option>{% endfor %}
         </select>
-        <button class="px-3 py-1.5 rounded bg-slate-900 text-white">Filtrovat směny</button>
-        {% if manager_shift_filters_active %}<a href="{% url 'dashboard' %}#section-manager" class="px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-center">Zrušit filtry</a>{% endif %}
+        <div class="col-span-2 md:col-span-6 flex justify-end gap-2 pt-1">
+            {% if manager_shift_filters_active or manager_date_range_error %}<a href="{% url 'dashboard' %}?manager_shifts_page=1#manager-shifts" class="inline-flex items-center px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition">Vymazat filtry</a>{% endif %}
+            <button class="inline-flex items-center px-3 py-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition">Použít filtry</button>
+        </div>
     </form>
     {% endif %}
 
     {% if company_shifts %}
-    <div class="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800">
-        <strong class="text-xs">Správa a přesun směn ({{ company_shifts_total }})</strong>
-        {% if company_shifts_total > 50 %}<p class="mt-1 text-[11px] text-slate-500">Zobrazeno prvních 50 směn. Pro upřesnění použijte filtry výše.</p>{% endif %}
-        <div class="mt-2 space-y-2">
+    <div id="manager-shifts" class="manager-shifts-panel">
+        <div class="manager-shifts-heading">
+            <div>
+                <h3>Směny týmu</h3>
+                <p>Přehled nadcházejících směn podle filtrů výše.</p>
+            </div>
+            <span class="manager-shifts-count">{{ company_shifts.start_index }}–{{ company_shifts.end_index }} z {{ company_shifts_total }}</span>
+        </div>
+
+        <div class="manager-shift-list">
             {% for shift in company_shifts %}
-            <form method="post" action="{% url 'update_shift' shift.id %}" class="grid md:grid-cols-6 gap-2 text-xs">
-                {% csrf_token %}
-                <select name="employee_id" class="px-2 py-1 border rounded dark:bg-slate-800">
-                    {% for emp in company_employees %}{% if emp.is_active %}<option value="{{ emp.id }}" {% if emp.id == shift.user_id %}selected{% endif %}>{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp|company_login_name }}{% endif %}</option>{% endif %}{% endfor %}
-                </select>
-                <input lang="cs-CZ" type="text" name="start_time" value="{{ shift.start_time|date:'d.m.Y H:i' }}" placeholder="DD.MM.RRRR HH:mm" title="Datum a 24hodinový čas, například 24.12.2026 19:30" maxlength="16" class="px-2 py-1 border rounded dark:bg-slate-800">
-                <input lang="cs-CZ" type="text" name="end_time" value="{{ shift.end_time|date:'d.m.Y H:i' }}" placeholder="DD.MM.RRRR HH:mm" title="Datum a 24hodinový čas, například 25.12.2026 07:30" maxlength="16" class="px-2 py-1 border rounded dark:bg-slate-800">
-                <input name="note" value="{{ shift.note }}" class="px-2 py-1 border rounded dark:bg-slate-800">
-                <select name="position" class="px-2 py-1 border rounded dark:bg-slate-800">
-                    <option value="">Bez pozice</option>
-                    {% for position in positions %}<option value="{{ position.id }}" {% if position.id == shift.position_id %}selected{% endif %}>{{ position.name }}</option>{% endfor %}
-                </select>
-                <button class="px-2 py-1 rounded bg-indigo-600 text-white">Uložit</button>
-            </form>
-            <form method="post" action="{% url 'delete_shift' shift.id %}" class="inline" data-confirm="Smazat tuto směnu?">{% csrf_token %}<button class="text-[11px] text-rose-600">Smazat</button></form>
+            <div class="manager-shift-item" id="manager-shift-{{ shift.id }}">
+                <div class="manager-shift-summary">
+                    <span class="manager-shift-date">
+                        <strong>{{ shift.start_time|date:'d.m.Y' }}</strong>
+                        <small>{{ shift.start_time|date:'H:i' }}</small>
+                    </span>
+                    <span class="manager-shift-overview">
+                        <strong>{{ shift.user|company_login_name }}</strong>
+                        <span>
+                            {% if shift.start_time|date:'Ymd' == shift.end_time|date:'Ymd' %}
+                                {{ shift.start_time|date:'H:i' }}–{{ shift.end_time|date:'H:i' }}
+                            {% else %}
+                                {{ shift.start_time|date:'H:i' }}–{{ shift.end_time|date:'d.m.Y H:i' }}
+                            {% endif %}
+                            · {% if shift.position %}{{ shift.position.name }}{% else %}Bez pozice{% endif %}
+                        </span>
+                    </span>
+                    <span class="manager-shift-note" title="{{ shift.note|default:'Bez poznámky' }}">{{ shift.note|default:'Bez poznámky'|truncatechars:44 }}</span>
+                    <span class="manager-shift-status {% if shift.status == 'offered' %}is-offered{% endif %}">
+                        {% if shift.status == 'offered' %}Na burze{% else %}Naplánovaná{% endif %}
+                    </span>
+                    <form method="post" action="{% url 'delete_shift' shift.id %}?{{ manager_shifts_query_prefix }}manager_shifts_page={{ company_shifts.number }}" class="manager-shift-delete-form" data-confirm="Opravdu chcete tuto směnu odstranit?">
+                        {% csrf_token %}
+                        <button type="submit">Smazat</button>
+                    </form>
+                </div>
+            </div>
             {% endfor %}
         </div>
-    </div>
-    {% elif manager_shift_filters_active %}
-    <p class="px-4 sm:px-5 py-3 text-xs text-slate-500">Filtrům neodpovídají žádné nadcházející směny.</p>
-    {% endif %}
 
+        {% include "core/partials/_pagination.html" with page_obj=company_shifts param_name="manager_shifts_page" query_prefix=manager_shifts_query_prefix anchor="manager-shifts" %}
+    </div>
+    {% else %}
+    <div class="manager-shifts-empty">
+        {% if manager_shift_filters_active %}Vybraným filtrům neodpovídají žádné nadcházející směny.{% else %}Zatím nejsou žádné nadcházející směny k zobrazení.{% endif %}
+    </div>
+    {% endif %}
     <div class="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800 grid md:grid-cols-2 gap-4">
         {% if manager_company %}
         <form method="post" action="{% url 'create_employee' %}" class="grid grid-cols-2 gap-2 text-xs">
@@ -308,7 +478,7 @@
                         <span class="font-mono text-[11px] text-slate-500 dark:text-slate-400">{{ log.created_at|date:"d.m.Y H:i" }}</span>
                         <span class="px-1.5 py-0.5 rounded text-[11px] font-medium
                             {% if log.action == 'approved' %}bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800
-                            {% elif log.action == 'rejected' %}bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800
+                            {% elif log.action == 'rejected' or log.action == 'deleted' %}bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800
                             {% elif log.action == 'offered' %}bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800
                             {% else %}bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700{% endif %}">
                             {{ log.get_action_display }}
