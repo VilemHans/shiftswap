@@ -1,3 +1,4 @@
+{% load core_tags %}
 {% if is_manager %}
 <section id="section-manager" class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-2xs transition-colors">
     <div class="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
@@ -10,6 +11,7 @@
             <div>
                 <h2 class="text-sm font-semibold text-slate-900 dark:text-white leading-none">Manažerský panel — Správa směn</h2>
                 <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Vytváření nových směn pro zaměstnance a dohled nad výměnami v provozovně</p>
+                {% if manager_company %}<p class="text-xs text-indigo-700 dark:text-indigo-300 mt-1">Kód firmy pro přihlášení: <code class="font-mono font-semibold">{{ manager_company.code }}</code></p>{% endif %}
             </div>
         </div>
         <span class="px-2 py-0.5 rounded text-xs font-medium bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
@@ -25,7 +27,7 @@
                     class="w-full px-3 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
                 {% for emp in company_employees %}
                     {% if emp.is_active %}
-                    <option value="{{ emp.id }}">{{ emp.username }}</option>
+                    <option value="{{ emp.id }}">{{ emp|company_login_name }}</option>
                     {% endif %}
                 {% endfor %}
             </select>
@@ -156,22 +158,22 @@
             {% for req in company_pending_requests %}
             <div class="p-3 rounded-md bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                 <div>
-                    <span class="font-semibold text-slate-900 dark:text-white">{{ req.accepted_by.username }}</span>
+                    <span class="font-semibold text-slate-900 dark:text-white">{{ req.accepted_by|company_login_name }}</span>
                     <span class="text-slate-500 dark:text-slate-400">chce převzít směnu od</span>
-                    <span class="font-semibold text-slate-900 dark:text-white">{{ req.offered_by.username }}</span>
+                    <span class="font-semibold text-slate-900 dark:text-white">{{ req.offered_by|company_login_name }}</span>
                     <span class="text-slate-600 dark:text-slate-300 ml-1">({{ req.shift.time_range }})</span>
                     {% if req.offered_shift %}
-                    <div class="mt-1 text-[11px] text-indigo-700 dark:text-indigo-300">Protisměna: {{ req.offered_shift.time_range }} ({{ req.accepted_by.username }})</div>
+                    <div class="mt-1 text-[11px] text-indigo-700 dark:text-indigo-300">Protisměna: {{ req.offered_shift.time_range }} ({{ req.accepted_by|company_login_name }})</div>
                     {% endif %}
                 </div>
                 <div class="flex items-center gap-2">
                     <form method="post" action="{% url 'approve_request' req.id %}" class="inline"
-                          data-confirm="Schválit výměnu směny pro {{ req.accepted_by.username }}?">
+                          data-confirm="Schválit výměnu směny pro {{ req.accepted_by|company_login_name }}?">
                         {% csrf_token %}
                         <button type="submit" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-medium transition">Schválit</button>
                     </form>
                     <form method="post" action="{% url 'reject_request' req.id %}" class="inline"
-                          data-confirm="Zamítnout žádost uživatele {{ req.accepted_by.username }}?">
+                          data-confirm="Zamítnout žádost uživatele {{ req.accepted_by|company_login_name }}?">
                         {% csrf_token %}
                         <button type="submit" class="px-2.5 py-1 rounded bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-700 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 font-medium transition">Zamítnout</button>
                     </form>
@@ -199,7 +201,7 @@
         <label class="sr-only" for="managerEmployeeFilter">Zaměstnanec</label>
         <select id="managerEmployeeFilter" name="manager_employee" aria-label="Zaměstnanec" class="px-2 py-1.5 border rounded dark:bg-slate-800">
             <option value="">Všichni zaměstnanci</option>
-            {% for emp in company_employees %}<option value="{{ emp.id }}" {% if request.GET.manager_employee == emp.id|stringformat:"s" %}selected{% endif %}>{{ emp.get_full_name|default:emp.username }}</option>{% endfor %}
+            {% for emp in company_employees %}<option value="{{ emp.id }}" {% if request.GET.manager_employee == emp.id|stringformat:"s" %}selected{% endif %}>{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp|company_login_name }}{% endif %}</option>{% endfor %}
         </select>
         <label class="sr-only" for="managerPositionFilter">Pozice</label>
         <select id="managerPositionFilter" name="manager_position" aria-label="Pracovní pozice" class="px-2 py-1.5 border rounded dark:bg-slate-800">
@@ -220,7 +222,7 @@
             <form method="post" action="{% url 'update_shift' shift.id %}" class="grid md:grid-cols-6 gap-2 text-xs">
                 {% csrf_token %}
                 <select name="employee_id" class="px-2 py-1 border rounded dark:bg-slate-800">
-                    {% for emp in company_employees %}{% if emp.is_active %}<option value="{{ emp.id }}" {% if emp.id == shift.user_id %}selected{% endif %}>{{ emp.get_full_name|default:emp.username }}</option>{% endif %}{% endfor %}
+                    {% for emp in company_employees %}{% if emp.is_active %}<option value="{{ emp.id }}" {% if emp.id == shift.user_id %}selected{% endif %}>{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp|company_login_name }}{% endif %}</option>{% endif %}{% endfor %}
                 </select>
                 <input lang="cs-CZ" type="text" name="start_time" value="{{ shift.start_time|date:'d.m.Y H:i' }}" placeholder="DD.MM.RRRR HH:mm" title="Datum a 24hodinový čas, například 24.12.2026 19:30" maxlength="16" class="px-2 py-1 border rounded dark:bg-slate-800">
                 <input lang="cs-CZ" type="text" name="end_time" value="{{ shift.end_time|date:'d.m.Y H:i' }}" placeholder="DD.MM.RRRR HH:mm" title="Datum a 24hodinový čas, například 25.12.2026 07:30" maxlength="16" class="px-2 py-1 border rounded dark:bg-slate-800">
@@ -244,7 +246,7 @@
         <form method="post" action="{% url 'create_employee' %}" class="grid grid-cols-2 gap-2 text-xs">
             {% csrf_token %}
             <strong class="col-span-2">Pozvat zaměstnance e-mailem</strong>
-            <input name="username" required placeholder="Uživatelské jméno" class="px-2 py-1.5 border rounded dark:bg-slate-800">
+            <input name="username" required maxlength="150" placeholder="Uživatelské jméno (v této firmě)" class="px-2 py-1.5 border rounded dark:bg-slate-800">
             <input name="email" type="email" placeholder="E-mail" class="px-2 py-1.5 border rounded dark:bg-slate-800">
             <input name="first_name" placeholder="Jméno" class="px-2 py-1.5 border rounded dark:bg-slate-800">
             <input name="last_name" placeholder="Příjmení" class="px-2 py-1.5 border rounded dark:bg-slate-800">
@@ -256,7 +258,7 @@
             <div class="mt-2 space-y-1">
                 {% for emp, hours in employee_hours %}
                 <div class="flex justify-between border-b border-slate-100 dark:border-slate-800 py-1">
-                    <span>{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp.username }}{% endif %}</span>
+                    <span>{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp|company_login_name }}{% endif %}</span>
                     <span>{{ hours }} h</span>
                 </div>
                 {% endfor %}
@@ -271,13 +273,13 @@
         {% if emp.profile.role == 'employee' %}
         <form method="post" action="{% url 'manage_employee' emp.id %}" class="grid md:grid-cols-[1fr_auto_2fr_auto] items-center gap-2 border-b border-slate-100 dark:border-slate-800 py-2 text-xs">
             {% csrf_token %}
-            <span>{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp.username }}{% endif %}</span>
+            <span>{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp|company_login_name }}{% endif %}</span>
             <label class="flex items-center gap-1">
                 <input type="hidden" name="is_active" value="0">
                 <input type="checkbox" name="is_active" value="1" {% if emp.is_active %}checked{% endif %}>
                 Aktivní
             </label>
-            <select name="positions" multiple aria-label="Kvalifikované pozice pro {{ emp.username }}" class="px-2 py-1 border rounded dark:bg-slate-800">
+            <select name="positions" multiple aria-label="Kvalifikované pozice pro {{ emp|company_login_name }}" class="px-2 py-1 border rounded dark:bg-slate-800">
                 {% for position in positions %}
                 <option value="{{ position.id }}" {% if position in emp.profile.positions.all %}selected{% endif %}>{{ position.name }}</option>
                 {% endfor %}
@@ -313,11 +315,11 @@
                         </span>
                         <span class="text-slate-800 dark:text-slate-200 font-medium">
                             {% if log.from_user and log.to_user %}
-                                {{ log.from_user.username }} → {{ log.to_user.username }}
+                                {{ log.from_user|company_login_name }} → {{ log.to_user|company_login_name }}
                             {% elif log.from_user %}
-                                {{ log.from_user.username }}
+                                {{ log.from_user|company_login_name }}
                             {% elif log.to_user %}
-                                pro {{ log.to_user.username }}
+                                pro {{ log.to_user|company_login_name }}
                             {% endif %}
                         </span>
                         {% if log.shift_summary %}
@@ -326,7 +328,7 @@
                     </div>
                     {% if log.performed_by %}
                         <div class="text-[11px] text-slate-400 dark:text-slate-500 shrink-0">
-                            Provedl: <span class="text-slate-600 dark:text-slate-300 font-medium">{{ log.performed_by.username }}</span>
+                            Provedl: <span class="text-slate-600 dark:text-slate-300 font-medium">{{ log.performed_by|company_login_name }}</span>
                         </div>
                     {% endif %}
                 </div>

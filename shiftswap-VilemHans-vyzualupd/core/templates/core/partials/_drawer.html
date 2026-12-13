@@ -1,3 +1,4 @@
+{% load core_tags %}
 <div id="drawerOverlay" class="fixed inset-0 bg-slate-900/40 dark:bg-black/60 backdrop-blur-xs z-40 opacity-0 pointer-events-none transition-opacity duration-200 ease-out"></div>
 
 <aside id="drawerSidebar" aria-label="Navigační panel"
@@ -27,10 +28,10 @@
     <div class="p-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
         <div class="flex items-center gap-3">
             <div class="w-9 h-9 rounded-md bg-indigo-600 dark:bg-indigo-500 text-white flex items-center justify-center text-xs font-bold uppercase shadow-xs">
-                {{ request.user.username|slice:":2" }}
+                {{ request.user|company_login_name|slice:":2" }}
             </div>
             <div class="flex-1 min-w-0">
-                <div class="text-xs font-semibold text-slate-900 dark:text-white truncate">{{ request.user.username }}</div>
+                <div class="text-xs font-semibold text-slate-900 dark:text-white truncate">{{ request.user|company_login_name }}</div>
                 <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                     {% if user_profile %}
                         {{ user_profile.get_role_display|default:"Zaměstnanec" }}

@@ -24,6 +24,8 @@ urlpatterns = [
     path('position/<int:position_id>/delete/', views.delete_position, name='delete_position'),
     path('company/settings/', views.update_company_settings, name='update_company_settings'),
     path('notifications/read/', views.mark_notifications_read, name='notifications_read'),
+    path('company/register/', views.register_company, name='register_company'),
+    path('company/activate/<uidb64>/<token>/', views.activate_company, name='activate_company'),
     path('login/', views.login_view, name='login'),
     path('logout/', views.logout_view, name='logout'),
 ]

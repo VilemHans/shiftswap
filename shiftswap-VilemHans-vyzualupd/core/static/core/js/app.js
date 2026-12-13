@@ -19,11 +19,25 @@ function toggleTheme() {
     }
 }
 
-function fillCredentials(username, password) {
+function fillCredentials(companyCode, username, password) {
+    const c = document.getElementById('id_company_code');
     const u = document.getElementById('id_username');
     const p = document.getElementById('id_password');
+    if (c) c.value = companyCode;
     if (u) u.value = username;
     if (p) p.value = password;
+}
+
+function togglePasswordVisibility() {
+    const password = document.getElementById('id_password');
+    const button = document.getElementById('togglePasswordBtn');
+    if (!password || !button) return;
+
+    const showPassword = password.type === 'password';
+    password.type = showPassword ? 'text' : 'password';
+    button.setAttribute('aria-pressed', String(showPassword));
+    button.setAttribute('aria-label', showPassword ? 'Skrýt heslo' : 'Zobrazit heslo');
+    button.classList.toggle('is-visible', showPassword);
 }
 
 function openDrawer() {

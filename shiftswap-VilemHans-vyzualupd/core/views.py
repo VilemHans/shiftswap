@@ -2,14 +2,22 @@ from django.conf import settings
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.contrib.auth import login, logout, update_session_auth_hash
-from django.contrib.auth.forms import AuthenticationForm, PasswordChangeForm
+from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
+from django.contrib.auth.tokens import default_token_generator
 from django.core.paginator import Paginator
 from django.db import IntegrityError, connection, transaction
 from django.db.models import F, Q
 from django.http import JsonResponse
+from django.urls import reverse
+from django.utils.encoding import force_str
 from django.utils import timezone
+from django.utils.http import (
+    url_has_allowed_host_and_scheme,
+    urlsafe_base64_decode,
+    urlsafe_base64_encode,
+)
 from django.utils.crypto import get_random_string
 from django.utils.dateparse import parse_date, parse_datetime
 from django.views.decorators.cache import never_cache
@@ -22,6 +30,8 @@ import logging
 from datetime import datetime, timedelta
 from django.contrib.auth.forms import PasswordResetForm
 from .forms import (
+    CompanyAuthenticationForm,
+    CompanyRegistrationForm,
     ShiftCreateForm,
     get_hours_in_period,
     get_week_start,
@@ -31,13 +41,49 @@ from .forms import (
     has_rest_violation,
     has_weekly_limit_violation,
 )
-from .models import Company, Position, Profile, Shift, ShiftRequest, ShiftSwapLog, Notification
+from .models import (
+    Company,
+    Position,
+    Profile,
+    Shift,
+    ShiftRequest,
+    ShiftSwapLog,
+    Notification,
+    get_company_login_name,
+)
 
 logger = logging.getLogger(__name__)
 
 
 def _get_user_profile(user):
     return getattr(user, 'profile', None)
+
+
+def _new_internal_username():
+    while True:
+        candidate = f"account_{get_random_string(32, allowed_chars='abcdefghijklmnopqrstuvwxyz0123456789')}"
+        if not User.objects.filter(username=candidate).exists():
+            return candidate
+
+
+def _demo_company_code():
+    if not settings.DEBUG:
+        return ''
+    profile = Profile.objects.filter(
+        user__username__in=['jan', 'admin'],
+        company__isnull=False,
+    ).select_related('company').first()
+    return profile.company.code if profile else ''
+
+
+def _demo_test_company_code():
+    if not settings.DEBUG:
+        return ''
+    profile = Profile.objects.filter(
+        company__name='Testovací firma',
+        login_name='jan',
+    ).select_related('company').first()
+    return profile.company.code if profile else ''
 
 
 def _is_manager(user):
@@ -354,11 +400,11 @@ def dashboard(request):
             profile__company=user_profile.company,
             profile__is_active=True,
             is_active=True,
-        ).exclude(id=request.user.id).select_related('profile').order_by('first_name', 'last_name', 'username')
+        ).exclude(id=request.user.id).select_related('profile').order_by('first_name', 'last_name', 'profile__login_name')
     manager_company = user_profile.company if is_manager else None
     if is_manager:
         if user_profile.company:
-            company_employees = User.objects.filter(profile__company=user_profile.company).select_related('profile').prefetch_related('profile__positions').order_by('username')
+            company_employees = User.objects.filter(profile__company=user_profile.company).select_related('profile').prefetch_related('profile__positions').order_by('profile__login_name')
             company_pending_requests = ShiftRequest.objects.filter(
                 status='pending',
                 shift__company=user_profile.company
@@ -370,7 +416,7 @@ def dashboard(request):
                 company=user_profile.company
             ).select_related('from_user', 'to_user', 'performed_by')
         else:
-            company_employees = User.objects.all().select_related('profile').prefetch_related('profile__positions').order_by('username')
+            company_employees = User.objects.all().select_related('profile').prefetch_related('profile__positions').order_by('profile__login_name')
             company_pending_requests = ShiftRequest.objects.filter(
                 status='pending'
             ).filter(
@@ -541,7 +587,7 @@ def calendar_events(request):
         status_label = "Nabídnuto k výměně" if is_offered else "Přiřazená směna"
         start_iso, end_iso, date_str = _format_shift_times(shift)
         is_past = shift.end_time < now
-        owner_name = shift.user.get_full_name() or shift.user.username
+        owner_name = shift.user.get_full_name() or get_company_login_name(shift.user)
         shift_label = shift.note or (shift.position.name if shift.position else "Směna")
         title = (
             f"{owner_name}: {shift_label}"
@@ -561,7 +607,7 @@ def calendar_events(request):
                 'type': 'manager_shift' if manager_calendar else 'my_shift',
                 'status': shift.status,
                 'statusLabel': status_label,
-                'owner': owner_name if manager_calendar else request.user.username,
+                'owner': owner_name if manager_calendar else get_company_login_name(request.user),
                 'isOwner': not manager_calendar and shift.user_id == request.user.id,
                 'isManagerEditable': manager_calendar,
                 'note': shift.note or 'Bez poznámky',
@@ -576,7 +622,7 @@ def calendar_events(request):
         is_req = shift.id in user_requested_shift_ids
         has_conflict = bool(_shift_request_error(request.user, shift))
         title_prefix = "Zažádáno" if is_req else "Volná"
-        owner_name = shift.user.username if shift.user else "Kolega"
+        owner_name = get_company_login_name(shift.user) if shift.user else "Kolega"
         start_iso, end_iso, date_str = _format_shift_times(shift)
 
         events.append({
@@ -701,7 +747,7 @@ def offer_shift(request, shift_id):
             except IntegrityError:
                 messages.info(request, "Přímá žádost pro tohoto kolegu již existuje.")
                 return redirect('dashboard')
-            _notify(target, "Přímá nabídka směny", f"{request.user.get_full_name() or request.user.username} vám nabízí směnu.")
+            _notify(target, "Přímá nabídka směny", f"{request.user.get_full_name() or get_company_login_name(request.user)} vám nabízí směnu.")
             messages.success(request, "Směna byla nabídnuta konkrétnímu kolegovi.")
             return redirect('dashboard')
         shift.status = 'offered'
@@ -750,7 +796,7 @@ def cancel_direct_offer(request, request_id):
         _notify(
             shift_request.accepted_by,
             "Přímá nabídka stažena",
-            f"{request.user.get_full_name() or request.user.username} stáhl přímou nabídku směny.",
+            f"{request.user.get_full_name() or get_company_login_name(request.user)} stáhl přímou nabídku směny.",
         )
     messages.info(request, "Přímá nabídka směny byla stažena.")
     return redirect('dashboard')
@@ -816,7 +862,7 @@ def request_shift(request, shift_id):
             messages.info(request, "Žádost o tuto směnu již byla odeslána.")
             return redirect('dashboard')
 
-        _notify(shift.user, "Nová žádost o směnu", f"{request.user.get_full_name() or request.user.username} má zájem o vaši směnu.")
+        _notify(shift.user, "Nová žádost o směnu", f"{request.user.get_full_name() or get_company_login_name(request.user)} má zájem o vaši směnu.")
     messages.success(request, "Žádost o převzetí směny byla odeslána.")
     return redirect('dashboard')
 
@@ -836,7 +882,7 @@ def cancel_request(request, shift_id):
             _notify(
                 shift.user,
                 "Žádost o směnu stažena",
-                f"{request.user.get_full_name() or request.user.username} stáhl žádost o vaši směnu.",
+                f"{request.user.get_full_name() or get_company_login_name(request.user)} stáhl žádost o vaši směnu.",
             )
     messages.info(request, "Vaše žádost o směnu byla zrušena.")
     return redirect('dashboard')
@@ -943,7 +989,7 @@ def approve_request(request, request_id):
             messages.error(request, error)
             return redirect('dashboard')
 
-    messages.success(request, f"Směna byla předána uživateli {shift_request.accepted_by.username}.")
+    messages.success(request, f"Směna byla předána uživateli {get_company_login_name(shift_request.accepted_by)}.")
     return redirect('dashboard')
 
 
@@ -990,7 +1036,7 @@ def reject_request(request, request_id):
     if owner_withdrawing_approval:
         messages.info(request, "Va\u0161e potvrzen\u00ed bylo zru\u0161eno a \u017e\u00e1dost uzav\u0159ena.")
     else:
-        messages.info(request, f"\u017d\u00e1dost u\u017eivatele {shift_request.accepted_by.username} byla zam\u00edtnuta.")
+        messages.info(request, f"\u017d\u00e1dost u\u017eivatele {get_company_login_name(shift_request.accepted_by)} byla zam\u00edtnuta.")
     return redirect('dashboard')
 
 
@@ -1016,7 +1062,7 @@ def create_shift(request):
             created_shift = form.save()
             _log_shift_action(created_shift, 'created', performed_by=request.user, to_user=created_shift.user)
             _notify(created_shift.user, "Nová naplánovaná směna", "Manažer vám přiřadil novou směnu.")
-            messages.success(request, f"Nová směna byla přiřazena zaměstnanci {created_shift.user.username}.")
+            messages.success(request, f"Nová směna byla přiřazena zaměstnanci {get_company_login_name(created_shift.user)}.")
         else:
             for error_list in form.errors.values():
                 for err in error_list:
@@ -1251,21 +1297,32 @@ def create_employee(request):
         messages.error(request, "Vyplňte uživatelské jméno i e-mail pro zaslání pozvánky.")
         return redirect('dashboard')
     try:
+        User._meta.get_field('username').run_validators(username)
         validate_email(email)
-    except ValidationError:
-        messages.error(request, "Zadaný e-mail nemá platný formát.")
+    except ValidationError as error:
+        messages.error(request, error.messages[0])
         return redirect('dashboard')
-    if User.objects.filter(username=username).exists():
-        messages.error(request, "Uživatelské jméno již existuje.")
+    if Profile.objects.filter(company=manager_profile.company, login_name=username).exists():
+        messages.error(request, "Toto přihlašovací jméno už ve vaší firmě existuje.")
         return redirect('dashboard')
-    user = User.objects.create_user(
-        username=username,
-        email=email,
-        password=get_random_string(50),
-        first_name=first_name,
-        last_name=last_name,
-    )
-    Profile.objects.create(user=user, company=manager_profile.company, role='employee')
+    try:
+        with transaction.atomic():
+            user = User.objects.create_user(
+                username=_new_internal_username(),
+                email=email,
+                password=get_random_string(50),
+                first_name=first_name,
+                last_name=last_name,
+            )
+            Profile.objects.create(
+                user=user,
+                company=manager_profile.company,
+                login_name=username,
+                role='employee',
+            )
+    except IntegrityError:
+        messages.error(request, "Toto přihlašovací jméno už ve vaší firmě existuje.")
+        return redirect('dashboard')
     reset_form = PasswordResetForm({'email': email})
     if reset_form.is_valid():
         try:
@@ -1355,23 +1412,130 @@ def mark_notifications_read(request):
     return redirect('dashboard')
 
 
-def login_view(request):
+def register_company(request):
     if request.method == 'POST':
-        form = AuthenticationForm(request, data=request.POST)
+        form = CompanyRegistrationForm(request.POST)
+        if form.is_valid() and not settings.DEBUG and not settings.EMAIL_HOST:
+            form.add_error(None, 'Registraci zatím nelze dokončit, protože není nastavené odesílání e-mailů.')
+            return render(request, 'core/company_registration.html', {'form': form})
+        if form.is_valid():
+            data = form.cleaned_data
+            try:
+                with transaction.atomic():
+                    company = Company.objects.create(name=data['company_name'])
+                    user = User.objects.create_user(
+                        username=_new_internal_username(),
+                        email=data['email'],
+                        password=data['password1'],
+                        first_name=data['first_name'].strip(),
+                        last_name=data['last_name'].strip(),
+                        is_active=False,
+                    )
+                    Profile.objects.create(
+                        user=user,
+                        company=company,
+                        login_name=data['username'],
+                        role='manager',
+                        is_active=False,
+                    )
+            except IntegrityError:
+                form.add_error(None, 'Registraci se nepodařilo uložit. Zkuste to prosím znovu.')
+            else:
+                uid = urlsafe_base64_encode(str(user.pk).encode())
+                token = default_token_generator.make_token(user)
+                activation_url = request.build_absolute_uri(reverse(
+                    'activate_company',
+                    kwargs={'uidb64': uid, 'token': token},
+                ))
+                email_body = (
+                    f"Dobrý den, {user.first_name},\n\n"
+                    f"Potvrďte e-mail a aktivujte firmu {company.name}:\n{activation_url}\n\n"
+                    f"Kód firmy: {company.code}\n"
+                    f"Vaše přihlašovací jméno: {data['username']}\n"
+                )
+                try:
+                    sent_count = send_mail(
+                        'Potvrzení registrace firmy — Smart Shift-Swap',
+                        email_body,
+                        settings.DEFAULT_FROM_EMAIL,
+                        [data['email']],
+                        fail_silently=False,
+                    )
+                    if sent_count != 1:
+                        raise SMTPException('The company activation email was not accepted.')
+                except (SMTPException, OSError):
+                    logger.exception('Could not send company activation email for company %s', company.pk)
+                    user.delete()
+                    company.delete()
+                    form.add_error(None, 'Ověřovací e-mail se nepodařilo odeslat. Zkontrolujte adresu a zkuste to znovu.')
+                else:
+                    return render(request, 'core/company_registration_sent.html', {
+                        'company': company,
+                        'activation_url': activation_url if settings.DEBUG else '',
+                    })
+    else:
+        form = CompanyRegistrationForm()
+
+    return render(request, 'core/company_registration.html', {'form': form})
+
+
+def activate_company(request, uidb64, token):
+    try:
+        user_id = force_str(urlsafe_base64_decode(uidb64))
+        user = User.objects.get(pk=user_id)
+    except (TypeError, ValueError, OverflowError, User.DoesNotExist):
+        user = None
+
+    profile = _get_user_profile(user) if user else None
+    if user and profile and profile.company_id and profile.role == 'manager':
+        if user.is_active and profile.is_active:
+            messages.info(request, 'Účet firmy už je aktivní. Můžete se přihlásit.')
+            return redirect('login')
+        if default_token_generator.check_token(user, token):
+            with transaction.atomic():
+                User.objects.filter(pk=user.pk).update(is_active=True)
+                Profile.objects.filter(pk=profile.pk).update(is_active=True)
+            messages.success(request, 'E-mail je ověřený. Firma je aktivní a můžete se přihlásit.')
+            if request.user.is_authenticated and request.user.pk != user.pk:
+                messages.info(request, 'Stále jste přihlášeni k původní firmě. Pro přepnutí účtu se odhlaste a přihlaste jako nový manažer.')
+            return redirect('login')
+
+    return render(request, 'core/company_activation_invalid.html', status=400)
+
+
+def login_view(request):
+    next_url = request.POST.get('next') or request.GET.get('next', '')
+    remember_me = request.method == 'POST' and request.POST.get('remember_me') == '1'
+    context = {
+        'show_demo_login': settings.DEBUG,
+        'demo_company_code': _demo_company_code(),
+        'test_company_code': _demo_test_company_code(),
+        'next': next_url,
+        'remember_me': remember_me,
+    }
+
+    if request.method == 'POST':
+        form = CompanyAuthenticationForm(request, data=request.POST)
         if form.is_valid():
             user = form.get_user()
             profile = _get_user_profile(user)
             if profile and not profile.is_active:
                 messages.error(request, "Tento uživatelský účet je deaktivovaný.")
-                return render(request, 'core/login.html', {'form': form, 'show_demo_login': settings.DEBUG})
+                return render(request, 'core/login.html', {'form': form, **context})
             login(request, user)
+            request.session.set_expiry(
+                settings.SESSION_COOKIE_AGE if remember_me else 0
+            )
+            if next_url and url_has_allowed_host_and_scheme(
+                next_url,
+                allowed_hosts={request.get_host()},
+                require_https=request.is_secure(),
+            ):
+                return redirect(next_url)
             return redirect('dashboard')
     else:
-        form = AuthenticationForm()
-    return render(request, 'core/login.html', {
-        'form': form,
-        'show_demo_login': settings.DEBUG,
-    })
+        form = CompanyAuthenticationForm()
+    return render(request, 'core/login.html', {'form': form, **context})
 
 
 @require_POST

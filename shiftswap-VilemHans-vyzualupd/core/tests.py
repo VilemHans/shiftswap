@@ -507,7 +507,11 @@ class DashboardNavigationTests(TestCase):
             'first_name': 'Eva',
         })
         self.assertEqual(response.status_code, 302)
-        invitee = User.objects.get(username='invitee')
+        invitee = User.objects.get(
+            profile__company=self.company,
+            profile__login_name='invitee',
+        )
+        self.assertNotEqual(invitee.username, 'invitee')
         self.assertTrue(invitee.has_usable_password())
         self.assertEqual(invitee.profile.company, self.company)
         from django.core import mail
@@ -526,6 +530,87 @@ class DashboardNavigationTests(TestCase):
         self.assertEqual(response.status_code, 302)
         invitee.refresh_from_db()
         self.assertTrue(invitee.check_password('ComplexStrongPassphrase#742'))
+
+
+class CompanyLoginAndRegistrationTests(TestCase):
+    def test_company_code_scopes_duplicate_login_names(self):
+        company_one = Company.objects.create(name='První firma')
+        company_two = Company.objects.create(name='Druhá firma')
+        user_one = User.objects.create_user(username='account_one', password='password123')
+        user_two = User.objects.create_user(username='account_two', password='password123')
+        Profile.objects.create(
+            user=user_one, company=company_one, login_name='jan', role='employee',
+        )
+        Profile.objects.create(
+            user=user_two, company=company_two, login_name='jan', role='employee',
+        )
+
+        for company, expected_user in (
+            (company_one, user_one),
+            (company_two, user_two),
+        ):
+            response = self.client.post('/login/', {
+                'company_code': company.code,
+                'username': 'jan',
+                'password': 'password123',
+            })
+            self.assertRedirects(response, '/')
+            self.assertEqual(
+                int(self.client.session['_auth_user_id']),
+                expected_user.pk,
+            )
+            self.client.post('/logout/')
+
+        ambiguous_response = self.client.post('/login/', {
+            'username': 'jan',
+            'password': 'password123',
+        })
+        self.assertEqual(ambiguous_response.status_code, 200)
+        self.assertTrue(ambiguous_response.context['form'].errors)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    @override_settings(
+        DEBUG=True,
+        EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+    )
+    def test_company_registration_does_not_replace_existing_session(self):
+        from django.core import mail
+
+        existing_company = Company.objects.create(name='Stávající firma')
+        existing_user = User.objects.create_user(
+            username='existing_manager', password='password123',
+        )
+        Profile.objects.create(
+            user=existing_user,
+            company=existing_company,
+            login_name='spravce',
+            role='manager',
+        )
+        self.client.force_login(existing_user)
+
+        response = self.client.post('/company/register/', {
+            'company_name': 'Nová firma',
+            'username': 'novy_spravce',
+            'first_name': 'Nový',
+            'last_name': 'Správce',
+            'email': 'new-manager@example.com',
+            'password1': 'VioletRiver!5274Strong',
+            'password2': 'VioletRiver!5274Strong',
+        })
+
+        self.assertEqual(response.status_code, 200)
+        new_user = User.objects.get(email='new-manager@example.com')
+        self.assertFalse(new_user.is_active)
+        self.assertEqual(new_user.profile.company.name, 'Nová firma')
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(int(self.client.session['_auth_user_id']), existing_user.pk)
+
+        activation_path = urlparse(response.context['activation_url']).path
+        activation_response = self.client.get(activation_path)
+        self.assertRedirects(activation_response, '/login/')
+        new_user.refresh_from_db()
+        self.assertTrue(new_user.is_active)
+        self.assertEqual(int(self.client.session['_auth_user_id']), existing_user.pk)
 
 
 class ShiftRequestRegressionTests(TestCase):

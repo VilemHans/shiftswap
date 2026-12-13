@@ -1,3 +1,4 @@
+{% load core_tags %}
 <header class="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 transition-colors">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
 
@@ -78,11 +79,11 @@
 
             <div class="flex items-center gap-2 py-1 px-2.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
                 <div class="w-5 h-5 rounded bg-indigo-600 dark:bg-indigo-500 text-white flex items-center justify-center text-[10px] font-bold uppercase shadow-2xs">
-                    {{ request.user.username|slice:":2" }}
+                    {{ request.user|company_login_name|slice:":2" }}
                 </div>
                 <div class="flex items-center gap-1.5 text-xs">
                     <span class="font-semibold text-slate-900 dark:text-white">
-                        {% if request.user.get_full_name %}{{ request.user.get_full_name }}{% else %}{{ request.user.username }}{% endif %}
+                        {% if request.user.get_full_name %}{{ request.user.get_full_name }}{% else %}{{ request.user|company_login_name }}{% endif %}
                     </span>
                     {% if user_profile and user_profile.company %}
                         <span class="text-slate-400 dark:text-slate-600">·</span>

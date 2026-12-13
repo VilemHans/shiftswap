@@ -6,14 +6,28 @@ from django.contrib.auth.models import User
 from django.db.models.signals import pre_delete
 from django.dispatch import receiver
 from django.utils import timezone
+from django.utils.crypto import get_random_string
+from django.utils.text import slugify
 
 # Model pro firmu / provozovnu
 class Company(models.Model):
     name = models.CharField(max_length=100, verbose_name="Název provozovny")
+    code = models.SlugField(max_length=40, unique=True, blank=True, verbose_name="Kód firmy")
     created_at = models.DateTimeField(auto_now_add=True)
     manager_approval_required = models.BooleanField(default=False, verbose_name="Vyžadovat finální schválení manažera")
     minimum_rest_hours = models.PositiveIntegerField(default=11, verbose_name="Minimální odpočinek (hodiny)")
     maximum_weekly_hours = models.PositiveIntegerField(default=40, verbose_name="Maximální týdenní dotace (hodiny)")
+
+    def save(self, *args, **kwargs):
+        if not self.code:
+            base = slugify(self.name)[:24] or 'firma'
+            while True:
+                suffix = get_random_string(5, allowed_chars='abcdefghjkmnpqrstuvwxyz23456789')
+                code = f'{base}-{suffix}'
+                if not Company.objects.filter(code=code).exclude(pk=self.pk).exists():
+                    self.code = code
+                    break
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.name
@@ -26,12 +40,35 @@ class Profile(models.Model):
     )
     user = models.OneToOneField(User, on_delete=models.CASCADE)
     company = models.ForeignKey(Company, on_delete=models.SET_NULL, null=True, blank=True)
+    login_name = models.CharField(max_length=150, blank=True, verbose_name="Přihlašovací jméno v rámci firmy")
     role = models.CharField(max_length=10, choices=ROLE_CHOICES, default='employee')
     is_active = models.BooleanField(default=True, verbose_name="Aktivní účet")
     positions = models.ManyToManyField('Position', blank=True, related_name='employees', verbose_name="Pracovní pozice")
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['company', 'login_name'],
+                condition=Q(company__isnull=False),
+                name='unique_company_login_name',
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self.login_name and self.user_id:
+            self.login_name = User.objects.filter(pk=self.user_id).values_list('username', flat=True).first() or ''
+        super().save(*args, **kwargs)
+
     def __str__(self):
-        return f"{self.user.username} ({self.get_role_display()})"
+        return f"{get_company_login_name(self.user)} ({self.get_role_display()})"
+
+
+def get_company_login_name(user):
+    try:
+        profile = user.profile
+    except (AttributeError, Profile.DoesNotExist):
+        profile = None
+    return profile.login_name if profile and profile.login_name else user.username
 
 
 class Position(models.Model):
@@ -74,7 +111,7 @@ class Shift(models.Model):
         return f"{start_label} – {end_label}"
 
     def __str__(self):
-        return f"Směna: {self.user.username} ({self.start_time.strftime('%d.%m. %H:%M')})"
+        return f"Směna: {get_company_login_name(self.user)} ({self.start_time.strftime('%d.%m. %H:%M')})"
 
 # Model pro Žádost o výměnu
 class ShiftRequest(models.Model):
@@ -115,7 +152,7 @@ class ShiftRequest(models.Model):
 
     def __str__(self):
         shift_label = self.shift if self.shift_id else (self.shift_summary or 'smazaná směna')
-        return f"Žádost o výměnu: {shift_label} -> pro {self.accepted_by.username}"
+        return f"Žádost o výměnu: {shift_label} -> pro {get_company_login_name(self.accepted_by)}"
 
 
     def save(self, *args, **kwargs):
@@ -162,8 +199,8 @@ class ShiftSwapLog(models.Model):
         verbose_name_plural = "Log výměn směn"
 
     def __str__(self):
-        from_name = self.from_user.username if self.from_user else "—"
-        to_name = self.to_user.username if self.to_user else "—"
+        from_name = get_company_login_name(self.from_user) if self.from_user else "—"
+        to_name = get_company_login_name(self.to_user) if self.to_user else "—"
         return f"[{self.created_at.strftime('%d.%m.%Y %H:%M')}] {self.get_action_display()}: {from_name} -> {to_name}"
 
 

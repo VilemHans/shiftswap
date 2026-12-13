@@ -1,4 +1,5 @@
 {% extends "core/base.html" %}
+{% load core_tags %}
 
 {% block title %}Smart Shift-Swap — Správa a výměna směn{% endblock %}
 
@@ -40,7 +41,7 @@
         <section class="dashboard-welcome" aria-labelledby="dashboardWelcomeTitle">
             <div class="dashboard-welcome-copy">
                 <span class="dashboard-eyebrow">{% if is_manager %}Přehled provozovny{% else %}Přehled směn{% endif %}</span>
-                <h1 id="dashboardWelcomeTitle">Dobrý den, {{ request.user.first_name|default:request.user.username }}</h1>
+                <h1 id="dashboardWelcomeTitle">Dobrý den, {% if request.user.first_name %}{{ request.user.first_name }}{% else %}{{ request.user|company_login_name }}{% endif %}</h1>
                 <p>{% if is_manager %}Spravujte směny týmu, schvalujte výměny a mějte provoz pod kontrolou.{% else %}Najděte své směny, požádejte o výměnu nebo si prohlédněte celý rozvrh.{% endif %}</p>
             </div>
             <div class="dashboard-welcome-actions">
@@ -127,7 +128,7 @@
                             <div class="bg-white dark:bg-slate-800 p-3 rounded-md border border-amber-200 dark:border-amber-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                                 <div>
                                     <div class="font-semibold text-slate-900 dark:text-white">
-                                        {{ req.accepted_by.username }}
+                                        {{ req.accepted_by|company_login_name }}
                                         <span class="font-normal text-slate-600 dark:text-slate-400">žádá o směnu:</span>
                                         <span class="font-medium text-slate-800 dark:text-slate-200 ml-1">
                                             {{ req.shift.time_range }}
@@ -137,7 +138,7 @@
                                         <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Poznámka: {{ req.shift.note }}</div>
                                     {% endif %}
                                     {% if req.offered_shift %}
-                                        <div class="text-[11px] text-indigo-700 dark:text-indigo-300 mt-1">Protisměna, kterou nabízí {{ req.accepted_by.get_full_name|default:req.accepted_by.username }}: {{ req.offered_shift.time_range }}</div>
+                                        <div class="text-[11px] text-indigo-700 dark:text-indigo-300 mt-1">Protisměna, kterou nabízí {% if req.accepted_by.get_full_name %}{{ req.accepted_by.get_full_name }}{% else %}{{ req.accepted_by|company_login_name }}{% endif %}: {{ req.offered_shift.time_range }}</div>
                                     {% endif %}
                                 </div>
                                 <div class="flex items-center gap-2">
@@ -149,7 +150,7 @@
                                         </form>
                                     {% else %}
                                     <form method="post" action="{% url 'approve_request' req.id %}" class="inline"
-                                          data-confirm="Opravdu chcete tuto směnu oficiálně předat kolegovi {{ req.accepted_by.username }}?">
+                                          data-confirm="Opravdu chcete tuto směnu oficiálně předat kolegovi {{ req.accepted_by|company_login_name }}?">
                                         {% csrf_token %}
                                         <button type="submit"
                                                 class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs transition shadow-2xs">
@@ -160,7 +161,7 @@
                                         </button>
                                     </form>
                                     <form method="post" action="{% url 'reject_request' req.id %}" class="inline"
-                                          data-confirm="Opravdu chcete zamítnout žádost uživatele {{ req.accepted_by.username }}?">
+                                          data-confirm="Opravdu chcete zamítnout žádost uživatele {{ req.accepted_by|company_login_name }}?">
                                         {% csrf_token %}
                                         <button type="submit"
                                                 class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-700 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 hover:border-rose-200 font-medium text-xs transition shadow-2xs">
@@ -190,7 +191,7 @@
                 {% for req in incoming_direct_offers %}
                 <div class="bg-white dark:bg-slate-800 p-3 rounded-md border border-indigo-200 dark:border-indigo-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                     <div>
-                        <strong>{{ req.offered_by.get_full_name|default:req.offered_by.username }}</strong>
+                        <strong>{% if req.offered_by.get_full_name %}{{ req.offered_by.get_full_name }}{% else %}{{ req.offered_by|company_login_name }}{% endif %}</strong>
                         vám nabízí směnu {{ req.shift.time_range }}.
                         {% if req.shift.position %}<span class="text-slate-500">Pozice: {{ req.shift.position.name }}</span>{% endif %}
                     </div>
@@ -281,7 +282,7 @@
                                 <div class="flex items-center gap-2 self-end sm:self-auto">
                                     {% if shift.status == 'assigned' and shift.pending_direct_offer %}
                                         <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-indigo-50 dark:bg-indigo-950/50 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-medium" role="status">
-                                            Přímá nabídka čeká na {{ shift.pending_direct_offer.accepted_by.get_full_name|default:shift.pending_direct_offer.accepted_by.username }}
+                                            Přímá nabídka čeká na {% if shift.pending_direct_offer.accepted_by.get_full_name %}{{ shift.pending_direct_offer.accepted_by.get_full_name }}{% else %}{{ shift.pending_direct_offer.accepted_by|company_login_name }}{% endif %}
                                         </span>
                                         <form method="post" action="{% url 'cancel_direct_offer' shift.pending_direct_offer.id %}" class="inline" data-confirm="Opravdu chcete stáhnout tuto přímou nabídku?">
                                             {% csrf_token %}
@@ -304,7 +305,7 @@
                                             <select name="target_user" required class="px-2 py-1.5 rounded border text-xs dark:bg-slate-800">
                                                 <option value="">Kolegovi…</option>
                                                 {% for emp in colleagues %}
-                                                <option value="{{ emp.id }}">{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp.username }}{% endif %}</option>
+                                                <option value="{{ emp.id }}">{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp|company_login_name }}{% endif %}</option>
                                                 {% endfor %}
                                             </select>
                                             <button type="submit" class="px-2.5 py-1.5 rounded border text-xs">Nabídnout přímo</button>
@@ -382,12 +383,12 @@
                             <div class="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition {% if shift.is_requested %}bg-amber-50/30 dark:bg-amber-950/20{% endif %}">
                                 <div class="flex items-start gap-3">
                                     <div class="w-8 h-8 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center font-semibold text-xs shrink-0 mt-0.5 border border-slate-200 dark:border-slate-700">
-                                        {{ shift.user.username|slice:":2"|upper }}
+                                        {{ shift.user|company_login_name|slice:":2"|upper }}
                                     </div>
                                     <div>
                                         <div class="flex items-center gap-2 flex-wrap">
                                             <span class="font-semibold text-sm text-slate-900 dark:text-white">
-                                                {{ shift.user.username }} – {{ shift.time_range }}
+                                                {{ shift.user|company_login_name }} – {{ shift.time_range }}
                                             </span>
                                             {% if shift.is_requested %}
                                                 <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
@@ -506,7 +507,7 @@
                             <select id="calendarEmployeeFilter" class="px-2 py-1 rounded border dark:bg-slate-800">
                                 <option value="">Všichni</option>
                                 {% for emp in company_employees %}
-                                <option value="{{ emp.id }}">{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp.username }}{% endif %}</option>
+                                <option value="{{ emp.id }}">{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp|company_login_name }}{% endif %}</option>
                                 {% endfor %}
                             </select>
                         </label>
@@ -552,10 +553,10 @@
                                 <span class="font-semibold text-slate-900 dark:text-white">{% if req.shift %}{{ req.shift.time_range }}{% else %}{{ req.shift_summary }}{% endif %}</span>
                                 {% if req.direct_offer %}
                                     <span class="text-slate-500 dark:text-slate-400">pro</span>
-                                    <span class="font-medium text-slate-700 dark:text-slate-300">{{ req.accepted_by.username }}</span>
+                                    <span class="font-medium text-slate-700 dark:text-slate-300">{{ req.accepted_by|company_login_name }}</span>
                                 {% else %}
                                     <span class="text-slate-500 dark:text-slate-400">od</span>
-                                    <span class="font-medium text-slate-700 dark:text-slate-300">{% if req.shift %}{{ req.shift.user.username }}{% else %}{{ req.offered_by.username }}{% endif %}</span>
+                                    <span class="font-medium text-slate-700 dark:text-slate-300">{% if req.shift %}{{ req.shift.user|company_login_name }}{% else %}{{ req.offered_by|company_login_name }}{% endif %}</span>
                                 {% endif %}
                                 {% if req.shift and req.shift.note %}
                                     <span class="text-slate-400 dark:text-slate-500">({{ req.shift.note }})</span>

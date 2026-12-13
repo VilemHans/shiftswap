@@ -1,0 +1,27 @@
+{% extends "core/base.html" %}
+
+{% block title %}Ověřte e-mail — Smart Shift-Swap{% endblock %}
+{% block body_class %}login-page min-h-screen flex flex-col justify-center items-center p-4 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 relative transition-colors duration-150{% endblock %}
+
+{% block content %}
+    <div class="w-full max-w-md">
+        <div class="bg-white dark:bg-slate-900 p-6 sm:p-7 rounded-lg border border-slate-200 dark:border-slate-800 shadow-sm text-center">
+            <h1 class="text-xl font-extrabold text-slate-900 dark:text-white">Ještě ověřte e-mail</h1>
+            <p class="mt-3 text-sm text-slate-600 dark:text-slate-300">
+                Poslali jsme ověřovací odkaz na e-mail prvního manažera firmy <strong>{{ company.name }}</strong>.
+                Po potvrzení bude možné se přihlásit.
+            </p>
+            {% if user.is_authenticated %}
+                <p class="mt-3 text-xs text-slate-500 dark:text-slate-400">Stávající přihlášení zůstane aktivní. Po ověření se odhlaste a přihlaste údaji nového manažera.</p>
+            {% endif %}
+            <div class="mt-4 p-3 rounded-md bg-indigo-50 dark:bg-indigo-950/40 text-sm text-indigo-800 dark:text-indigo-200">
+                Kód firmy: <strong class="font-mono">{{ company.code }}</strong>
+            </div>
+            {% if activation_url %}
+                <a href="{{ activation_url }}" class="login-touch-target inline-flex items-center justify-center mt-4 px-4 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">
+                    Ověřit e-mail v tomto prostředí
+                </a>
+            {% endif %}
+        </div>
+    </div>
+{% endblock %}

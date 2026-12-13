@@ -1,11 +1,138 @@
 from django import forms
+from django.contrib.auth import authenticate
+from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.models import User
+from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from datetime import timedelta, timezone as datetime_timezone
-from .models import Company, Position, Shift
+from .models import Company, Position, Profile, Shift, get_company_login_name
 
 MAX_SHIFT_HOURS = 12
+
+
+class CompanyAuthenticationForm(AuthenticationForm):
+    company_code = forms.CharField(
+        max_length=40,
+        required=False,
+        label='Kód firmy',
+    )
+    username = forms.CharField(
+        max_length=150,
+        label='Uživatelské jméno',
+    )
+
+    def clean(self):
+        cleaned_data = self.cleaned_data
+        company_code = (cleaned_data.get('company_code') or '').strip()
+        login_name = (cleaned_data.get('username') or '').strip()
+        password = cleaned_data.get('password')
+        if not login_name or not password:
+            return cleaned_data
+
+        profiles = Profile.objects.filter(
+            company__isnull=False,
+            login_name=login_name,
+        ).select_related('user', 'company')
+        if company_code:
+            profile = profiles.filter(company__code__iexact=company_code).first()
+        else:
+            matches = list(profiles.order_by('pk')[:2])
+            profile = matches[0] if len(matches) == 1 else None
+
+        if profile:
+            user = authenticate(
+                self.request,
+                username=profile.user.username,
+                password=password,
+            )
+            if user is not None:
+                self.confirm_login_allowed(user)
+                self.user_cache = user
+                self.profile = profile
+                return cleaned_data
+
+        # Keep platform administrators with no company profile able to use
+        # their existing global account when a company code is not supplied.
+        if not company_code and not profiles.exists():
+            user = authenticate(self.request, username=login_name, password=password)
+            if user is not None and user.is_superuser:
+                self.confirm_login_allowed(user)
+                self.user_cache = user
+                self.profile = None
+                return cleaned_data
+
+        raise ValidationError(
+            'Kód firmy, uživatelské jméno nebo heslo není správné.'
+        )
+
+
+class CompanyRegistrationForm(forms.Form):
+    company_name = forms.CharField(max_length=100, label='Název firmy')
+    username = forms.CharField(
+        max_length=150,
+        label='Přihlašovací jméno manažera',
+        validators=User._meta.get_field('username').validators,
+    )
+    first_name = forms.CharField(max_length=150, label='Jméno')
+    last_name = forms.CharField(max_length=150, label='Příjmení')
+    email = forms.EmailField(max_length=254, label='E-mail')
+    password1 = forms.CharField(
+        label='Heslo',
+        strip=False,
+        widget=forms.PasswordInput(attrs={'autocomplete': 'new-password'}),
+    )
+    password2 = forms.CharField(
+        label='Heslo znovu',
+        strip=False,
+        widget=forms.PasswordInput(attrs={'autocomplete': 'new-password'}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        autocomplete = {
+            'company_name': 'organization',
+            'username': 'username',
+            'first_name': 'given-name',
+            'last_name': 'family-name',
+            'email': 'email',
+            'password1': 'new-password',
+            'password2': 'new-password',
+        }
+        for name, field in self.fields.items():
+            field.widget.attrs.update({
+                'class': 'login-touch-target w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition',
+                'autocomplete': autocomplete[name],
+            })
+        self.fields['username'].widget.attrs.update({'autocapitalize': 'none', 'spellcheck': 'false'})
+
+    def clean_company_name(self):
+        return self.cleaned_data['company_name'].strip()
+
+    def clean_username(self):
+        return self.cleaned_data['username'].strip()
+
+    def clean_email(self):
+        return self.cleaned_data['email'].strip()
+
+    def clean(self):
+        cleaned_data = super().clean()
+        password1 = cleaned_data.get('password1')
+        password2 = cleaned_data.get('password2')
+        if password1 and password2 and password1 != password2:
+            self.add_error('password2', 'Zadaná hesla se neshodují.')
+        if password1 and cleaned_data.get('username'):
+            prospective_user = User(
+                username=cleaned_data['username'],
+                email=cleaned_data.get('email', ''),
+                first_name=cleaned_data.get('first_name', ''),
+                last_name=cleaned_data.get('last_name', ''),
+            )
+            try:
+                validate_password(password1, user=prospective_user)
+            except ValidationError as error:
+                self.add_error('password1', error)
+        return cleaned_data
 
 
 def has_overlapping_shift(user, start_time, end_time, exclude_shift_id=None):
@@ -129,13 +256,13 @@ class ShiftCreateForm(forms.ModelForm):
                 profile__company=manager_profile.company,
                 profile__is_active=True,
                 is_active=True,
-            ).order_by('username')
+            ).order_by('profile__login_name')
             self.fields['position'].queryset = Position.objects.filter(company=manager_profile.company)
         else:
             self.fields['employee_id'].queryset = User.objects.filter(
                 profile__is_active=True,
                 is_active=True,
-            ).order_by('username')
+            ).order_by('profile__login_name')
             self.fields['position'].queryset = Position.objects.all()
 
         dt_formats = ['%d.%m.%Y %H:%M', '%Y-%m-%dT%H:%M', '%Y-%m-%dT%H:%M:%S', '%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M']
@@ -160,11 +287,11 @@ class ShiftCreateForm(forms.ModelForm):
         if has_shift_length_violation(start_dt, end_dt):
             raise ValidationError("Délka směny nesmí přesáhnout 12 hodin.")
         if has_overlapping_shift(target_user, start_dt, end_dt):
-            raise ValidationError(f"Zaměstnanec {target_user.username} již má v tomto čase jinou směnu.")
+            raise ValidationError(f"Zaměstnanec {get_company_login_name(target_user)} již má v tomto čase jinou směnu.")
         if has_rest_violation(target_user, start_dt, end_dt):
-            raise ValidationError(f"Zaměstnanec {target_user.username} by mezi směnami neměl dostatečný odpočinek.")
+            raise ValidationError(f"Zaměstnanec {get_company_login_name(target_user)} by mezi směnami neměl dostatečný odpočinek.")
         if has_weekly_limit_violation(target_user, start_dt, end_dt):
-            raise ValidationError(f"Zaměstnanec {target_user.username} by překročil maximální týdenní dotace.")
+            raise ValidationError(f"Zaměstnanec {get_company_login_name(target_user)} by překročil maximální týdenní dotace.")
 
         target_profile = getattr(target_user, 'profile', None)
         manager_company = self.manager_profile.company if self.manager_profile else None
@@ -172,12 +299,12 @@ class ShiftCreateForm(forms.ModelForm):
         if not company:
             raise ValidationError("Není definována žádná provozovna pro přiřazení směny.")
         if not target_profile or not target_profile.is_active or not target_user.is_active:
-            raise ValidationError(f"Zaměstnanec {target_user.username} má deaktivovaný účet.")
+            raise ValidationError(f"Zaměstnanec {get_company_login_name(target_user)} má deaktivovaný účet.")
         position = cleaned_data.get('position')
         if position and position.company_id != company.id:
             raise ValidationError("Vybraná pozice nepatří do této provozovny.")
         if position and (not target_profile or not target_profile.positions.filter(id=position.id).exists()):
-            raise ValidationError(f"Zaměstnanec {target_user.username} nemá kvalifikaci pro tuto pozici.")
+            raise ValidationError(f"Zaměstnanec {get_company_login_name(target_user)} nemá kvalifikaci pro tuto pozici.")
 
         self.cleaned_company = company
         return cleaned_data

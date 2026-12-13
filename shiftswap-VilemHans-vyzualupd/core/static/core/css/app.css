@@ -4,6 +4,34 @@ body {
     -moz-osx-font-smoothing: grayscale;
 }
 
+.login-page .login-touch-target { min-height: 44px; }
+.login-password-field { position: relative; }
+.login-password-field input { padding-right: 3rem; }
+.login-page .login-password-toggle {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    width: 44px;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 0.375rem;
+    background: transparent;
+    color: #64748b;
+}
+.login-page .login-password-toggle:hover { color: #4338ca; }
+.dark .login-page .login-password-toggle { color: #cbd5e1; }
+.dark .login-page .login-password-toggle:hover { color: #a5b4fc; }
+.login-password-toggle svg { width: 1.25rem; height: 1.25rem; }
+.login-password-toggle .login-eye-off-icon { display: none; }
+.login-password-toggle.is-visible .login-eye-icon { display: none; }
+.login-password-toggle.is-visible .login-eye-off-icon { display: block; }
+.login-reset-link { display: flex; justify-content: flex-end; margin-top: 0; }
+.login-page .login-reset-link .login-touch-target { min-height: 28px; }
+.login-page .login-form .login-password-group + .login-remember-label { margin-top: 0.25rem; }
+
 /* Make controls read as controls, including compact text-only actions. */
 button { cursor: pointer; }
 button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visible, select:focus-visible {
