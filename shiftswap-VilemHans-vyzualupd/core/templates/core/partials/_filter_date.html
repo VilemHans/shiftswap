@@ -1,0 +1,18 @@
+<div class="manager-filter-date-picker" data-eu-date-picker data-date-role="{{ role }}">
+    <span>{{ label }}</span>
+    <input type="hidden" name="{{ field }}" value="{{ value|date:'Y-m-d' }}" data-eu-date-value>
+    <button type="button" class="manager-datetime-trigger" data-eu-date-trigger aria-expanded="false" aria-label="{{ label }}" aria-controls="{{ field }}-panel">
+        <span data-eu-date-display>DD.MM.RRRR</span>
+        <svg class="manager-datetime-trigger-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"></path></svg>
+    </button>
+    <div class="manager-datetime-picker template-date-picker" id="{{ field }}-panel" data-eu-date-panel hidden>
+        <div class="manager-calendar-header">
+            <button type="button" data-eu-month-prev aria-label="Předchozí měsíc">‹</button>
+            <strong data-eu-month-label></strong>
+            <button type="button" data-eu-month-next aria-label="Další měsíc">›</button>
+        </div>
+        <div class="manager-calendar-weekdays grid grid-cols-7 text-center"><span>Po</span><span>Út</span><span>St</span><span>Čt</span><span>Pá</span><span>So</span><span>Ne</span></div>
+        <div class="manager-calendar-grid" data-eu-calendar-days></div>
+        <div class="manager-calendar-footer"><button type="button" aria-label="Vymazat datum" data-eu-date-clear>Vymazat</button><button type="button" aria-label="Zavřít kalendář" data-eu-date-done>Hotovo</button></div>
+    </div>
+</div>

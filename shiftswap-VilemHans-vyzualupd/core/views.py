@@ -604,6 +604,8 @@ def dashboard(request):
         'market_shifts': market_page,
         'market_total': market_page.paginator.count,
         'market_filters_active': bool(date_from or date_to or raw_position_id or hide_conflicts),
+        'market_date_from': date_from,
+        'market_date_to': date_to,
         'market_query_prefix': _pagination_query_prefix(request.GET, 'market_page'),
         'user_requested_shift_ids': user_requested_shift_ids,
         'pending_requests': pending_requests,
@@ -688,7 +690,7 @@ def calendar_events(request):
     )
     user_shifts_qs = Shift.objects.filter(user=request.user).select_related('position', 'company').order_by('start_time')
     if manager_calendar:
-        user_shifts_qs = Shift.objects.select_related('user', 'position', 'company').order_by('start_time')
+        user_shifts_qs = Shift.objects.select_related('user__profile', 'position', 'company').order_by('start_time')
         if user_profile.company:
             user_shifts_qs = user_shifts_qs.filter(company=user_profile.company)
         raw_employee_id = request.GET.get('employee')
@@ -761,6 +763,7 @@ def calendar_events(request):
                 'status': shift.status,
                 'statusLabel': status_label,
                 'owner': owner_name if manager_calendar else get_company_login_name(request.user),
+                **({'employeeId': shift.user_id} if manager_calendar else {}),
                 'isOwner': not manager_calendar and shift.user_id == request.user.id,
                 'isManagerEditable': manager_calendar,
                 'note': shift.note or 'Bez poznámky',

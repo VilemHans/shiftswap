@@ -100,7 +100,7 @@
         </div>
         <div class="manager-create-submit">
             <button type="submit"
-                    class="w-full px-4 py-2 rounded-md bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs">
+                    class="w-full px-4 py-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition shadow-2xs">
                 + Vytvořit směnu
             </button>
         </div>
@@ -110,26 +110,26 @@
     <details class="manager-collapsible">
         <summary>
             <span class="manager-collapsible-icon">↻</span>
-            <span><strong>Opakované směny a šablony</strong><small>Uložte týdenní vzor a vytvořte směny až na 12 týdnů</small></span>
-            <span class="manager-collapsible-toggle">Spravovat</span>
+            <span><strong>Opakované směny a šablony</strong><small>Podle uložené šablony můžete naplánovat směny až na 12 týdnů.</small></span>
+            <span class="manager-collapsible-toggle template-toggle"><span>Spravovat</span><span>Sbalit</span></span>
         </summary>
         <div class="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800">
-            <form method="post" action="{% url 'create_shift_template' %}" class="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+            <form method="post" action="{% url 'create_shift_template' %}" class="weekly-template text-xs">
                 {% csrf_token %}
-                <label class="space-y-1">Název {{ shift_template_form.name }}</label>
-                <label class="space-y-1">Zaměstnanec {{ shift_template_form.employee_id }}</label>
-                <div class="sm:col-span-2 lg:col-span-4">
-                    <span class="block mb-1">Dny v týdnu</span>
-                    <div class="flex flex-wrap gap-2">
+                <label>Název šablony {{ shift_template_form.name }}</label>
+                <label>Zaměstnanec {{ shift_template_form.employee_id }}</label>
+                <label>Pozice {{ shift_template_form.position }}</label>
+                <fieldset>
+                    <legend>Dny v týdnu</legend>
+                    <div class="weekly-days">
                         {% for value, label in shift_template_form.weekdays.field.choices %}
-                        <label class="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-slate-200 dark:border-slate-700">
-                            <input type="checkbox" name="weekdays" value="{{ value }}" class="accent-indigo-600">
-                            {{ label }}
+                        <label title="{{ label }}">
+                            <input type="checkbox" name="weekdays" value="{{ value }}" aria-label="{{ label }}" class="accent-indigo-600">
+                            <span>{{ label }}</span><span>{{ label|slice:":2" }}</span>
                         </label>
                         {% endfor %}
                     </div>
-                </div>
-                <label class="space-y-1">Pozice {{ shift_template_form.position }}</label>
+                </fieldset>
                 <div class="space-y-1 relative" data-template-time-picker data-template-time-role="start">
                     <span class="block">Začátek</span>
                     {{ shift_template_form.start_time }}
@@ -164,10 +164,13 @@
                     </div>
                     <p class="text-[10px] text-rose-500" data-template-time-error hidden></p>
                 </div>
-                <p class="text-[10px] text-slate-500 sm:col-span-2 lg:col-span-4">Maximální délka směny je 12 hodin.</p>
-                <label class="space-y-1 sm:col-span-2">Poznámka {{ shift_template_form.note }}</label>
-                <button class="sm:col-span-2 lg:col-span-4 justify-self-start px-3 py-1.5 rounded bg-indigo-600 text-white">Uložit týdenní šablonu</button>
+                <label class="weekly-note"><span>Poznámka <small>(nepovinná)</small></span>{{ shift_template_form.note }}</label>
+                <div class="weekly-footer">
+                    <p>Směna může trvat nejvýše 12 hodin.</p>
+                    <button type="submit" class="px-4 py-2 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs transition">Uložit šablonu</button>
+                </div>
             </form>
+            {% if shift_templates %}
             <div class="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
                 {% for template in shift_templates %}
                 <div class="py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
@@ -214,9 +217,9 @@
                         </form>
                     </div>
                 </div>
-                {% empty %}<p class="py-3 text-xs text-slate-500">Zatím nejsou uložené žádné týdenní šablony.</p>
                 {% endfor %}
             </div>
+            {% endif %}
         </div>
     </details>
 
@@ -256,7 +259,7 @@
             <label class="flex items-center gap-2">Maximální týdenní dotace
                 <input type="number" name="maximum_weekly_hours" min="1" max="168" required value="{{ manager_company.maximum_weekly_hours }}" class="w-20 px-2 py-1 border rounded dark:bg-slate-800"> hodin
             </label>
-            <button class="px-3 py-1.5 rounded bg-slate-900 text-white">Uložit pravidla</button>
+            <button type="submit" class="px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs transition">Uložit pravidla</button>
         </form>
     </div>
     </details>
@@ -307,43 +310,9 @@
 
     {% if manager_company %}
     <form method="get" action="{% url 'dashboard' %}" class="manager-team-filter-form p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 md:grid-cols-6 gap-2 text-xs" aria-label="Filtrovat směny týmu">
-        <div class="manager-date-filter-range col-span-2 md:col-span-2" data-manager-date-range>
-            <div class="manager-filter-date-picker" data-eu-date-picker data-date-role="start">
-                <span>Od data</span>
-                <input type="hidden" name="manager_date_from" value="{{ manager_date_from|date:'Y-m-d' }}" data-eu-date-value>
-                <button type="button" class="manager-datetime-trigger" data-eu-date-trigger aria-expanded="false" aria-label="Vybrat datum začátku filtru">
-                    <span data-eu-date-display>DD.MM.RRRR</span>
-                    <svg class="manager-datetime-trigger-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"></path></svg>
-                </button>
-                <div class="manager-datetime-picker template-date-picker" data-eu-date-panel hidden>
-                    <div class="manager-calendar-header">
-                        <button type="button" data-eu-month-prev aria-label="Předchozí měsíc">‹</button>
-                        <strong data-eu-month-label></strong>
-                        <button type="button" data-eu-month-next aria-label="Další měsíc">›</button>
-                    </div>
-                    <div class="manager-calendar-weekdays grid grid-cols-7 text-center"><span>Po</span><span>Út</span><span>St</span><span>Čt</span><span>Pá</span><span>So</span><span>Ne</span></div>
-                    <div class="manager-calendar-grid" data-eu-calendar-days></div>
-                    <div class="manager-calendar-footer"><button type="button" data-eu-date-done>Hotovo</button></div>
-                </div>
-            </div>
-            <div class="manager-filter-date-picker" data-eu-date-picker data-date-role="end">
-                <span>Do data</span>
-                <input type="hidden" name="manager_date_to" value="{{ manager_date_to|date:'Y-m-d' }}" data-eu-date-value>
-                <button type="button" class="manager-datetime-trigger" data-eu-date-trigger aria-expanded="false" aria-label="Vybrat datum konce filtru">
-                    <span data-eu-date-display>DD.MM.RRRR</span>
-                    <svg class="manager-datetime-trigger-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path stroke-linecap="round" d="M16 3v4M8 3v4M3 10h18"></path></svg>
-                </button>
-                <div class="manager-datetime-picker template-date-picker" data-eu-date-panel hidden>
-                    <div class="manager-calendar-header">
-                        <button type="button" data-eu-month-prev aria-label="Předchozí měsíc">‹</button>
-                        <strong data-eu-month-label></strong>
-                        <button type="button" data-eu-month-next aria-label="Další měsíc">›</button>
-                    </div>
-                    <div class="manager-calendar-weekdays grid grid-cols-7 text-center"><span>Po</span><span>Út</span><span>St</span><span>Čt</span><span>Pá</span><span>So</span><span>Ne</span></div>
-                    <div class="manager-calendar-grid" data-eu-calendar-days></div>
-                    <div class="manager-calendar-footer"><button type="button" data-eu-date-done>Hotovo</button></div>
-                </div>
-            </div>
+        <div class="manager-date-filter-range col-span-2 md:col-span-2" data-filter-date-range>
+            {% include "core/partials/_filter_date.html" with role="start" label="Od data" field="manager_date_from" value=manager_date_from only %}
+            {% include "core/partials/_filter_date.html" with role="end" label="Do data" field="manager_date_to" value=manager_date_to only %}
         </div>
         <label class="sr-only" for="managerEmployeeFilter">Zaměstnanec</label>
         <select id="managerEmployeeFilter" name="manager_employee" aria-label="Zaměstnanec" class="px-2 py-1.5 border rounded dark:bg-slate-800 md:col-span-2">
@@ -420,7 +389,7 @@
             <input name="email" type="email" placeholder="E-mail" class="px-2 py-1.5 border rounded dark:bg-slate-800">
             <input name="first_name" placeholder="Jméno" class="px-2 py-1.5 border rounded dark:bg-slate-800">
             <input name="last_name" placeholder="Příjmení" class="px-2 py-1.5 border rounded dark:bg-slate-800">
-            <button class="col-span-2 px-3 py-1.5 rounded bg-slate-900 text-white">Vytvořit účet a odeslat pozvánku</button>
+            <button type="submit" class="col-span-2 px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs transition">Vytvořit účet a odeslat pozvánku</button>
         </form>
         {% endif %}
         <div class="text-xs">

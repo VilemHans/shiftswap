@@ -258,6 +258,9 @@ class ShiftTemplateForm(forms.Form):
     def __init__(self, *args, manager_profile=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.manager_profile = manager_profile
+        self.fields['name'].widget.attrs['placeholder'] = 'Např. Ranní směna'
+        self.fields['employee_id'].empty_label = 'Vyberte zaměstnance'
+        self.fields['position'].empty_label = 'Bez pozice'
         for field in self.fields.values():
             field.widget.attrs.update({
                 'class': (

@@ -48,6 +48,7 @@ function openDrawer() {
 
     drawerOverlay.classList.remove('opacity-0', 'pointer-events-none');
     drawerOverlay.classList.add('opacity-100');
+    drawerSidebar.inert = false;
     drawerSidebar.classList.remove('-translate-x-full');
     drawerToggleBtn.setAttribute('aria-expanded', 'true');
     document.body.classList.add('overflow-hidden');
@@ -63,6 +64,10 @@ function closeDrawer() {
     drawerOverlay.classList.remove('opacity-100');
     drawerOverlay.classList.add('opacity-0', 'pointer-events-none');
     drawerSidebar.classList.add('-translate-x-full');
+    drawerSidebar.inert = true;
+    drawerSidebar.querySelector('.drawer-profile').open = false;
+    drawerSidebar.scrollTop = 0;
+    drawerToggleBtn.focus({preventScroll: true});
     drawerToggleBtn.setAttribute('aria-expanded', 'false');
     document.body.classList.remove('overflow-hidden');
     isDrawerOpen = false;
@@ -167,7 +172,7 @@ function buildModalActionForm(actionUrl, label, btnClasses, confirmText) {
     `;
 }
 
-function openShiftModal(eventObj) {
+function openShiftModal(eventObj, onEditTime) {
     const shiftModal = document.getElementById('shiftDetailModal');
     const shiftModalCard = document.getElementById('shiftDetailModalCard');
     if (!shiftModal || !shiftModalCard) return;
@@ -208,7 +213,19 @@ function openShiftModal(eventObj) {
     } else if (props.type === 'manager_shift') {
         badge.textContent = 'Směna zaměstnance';
         badge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800';
-        actionContainer.innerHTML = '<span class="text-xs text-slate-500">Čas lze upravit přetažením v kalendáři.</span>';
+        if (onEditTime) {
+            const edit = document.createElement('button');
+            edit.type = 'button';
+            edit.className = 'underline text-xs';
+            edit.textContent = 'Otevřít časovou osu';
+            edit.addEventListener('click', () => {
+                closeShiftModal();
+                onEditTime();
+            });
+            actionContainer.append(edit);
+        } else {
+            actionContainer.innerHTML = '<span class="text-xs text-slate-500">Čas lze upravit přetažením v kalendáři.</span>';
+        }
     } else {
         badge.textContent = 'Burza směn';
         badge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800';
@@ -254,9 +271,7 @@ function splitMultiDayCalendarEvent(event) {
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) return [event];
 
     const segments = [];
-    const startsOn = luxon.DateTime.fromJSDate(start, {zone: 'Europe/Prague'});
-    const endsOn = luxon.DateTime.fromJSDate(end, {zone: 'Europe/Prague'});
-    const crossesMidnight = !startsOn.hasSame(endsOn, 'day');
+    const crossesMidnight = event.extendedProps.calendarOvernight;
     let segmentStart = start;
     while (segmentStart < end) {
         const nextMidnight = luxon.DateTime.fromJSDate(segmentStart, {zone: 'Europe/Prague'})
@@ -273,9 +288,7 @@ function splitMultiDayCalendarEvent(event) {
                 ...(event.extendedProps || {}),
                 overnightSegment: crossesMidnight,
                 overnightFirstSegment: crossesMidnight && segments.length === 0,
-                overnightLastSegment: crossesMidnight && segmentEnd.getTime() === end.getTime(),
-                overnightStartTime: startsOn.toFormat('HH:mm'),
-                overnightEndTime: endsOn.toFormat('HH:mm')
+                overnightLastSegment: crossesMidnight && segmentEnd.getTime() === end.getTime()
             },
             editable: false,
             startEditable: false,
@@ -300,6 +313,103 @@ function annotateCalendarEventTimes(event) {
             calendarEndTime: end.toFormat('HH:mm')
         }
     };
+}
+
+function calendarSegmentLabel(props) {
+    if (props.overnightSegment && !props.overnightFirstSegment) {
+        return props.overnightLastSegment ? `↳ do ${props.calendarEndTime}` : '↳ pokračuje';
+    }
+    return `${props.calendarStartTime}–${props.calendarEndTime}`;
+}
+
+function renderMonthShift(h, event) {
+    const props = event.extendedProps;
+    const name = props.type === 'manager_shift' ? props.owner : event.title;
+    const classes = ['month-shift'];
+    if (props.isRequested || (props.status === 'offered' && props.type !== 'market_shift')) {
+        classes.push('is-offered');
+    } else if (props.type === 'market_shift') {
+        classes.push('is-market');
+    }
+    if (props.overnightSegment && !props.overnightFirstSegment) classes.push('is-continuation');
+    const label = `${event.title} · ${props.dateStr} · ${props.statusLabel}`;
+    return h('span', {className: classes.join(' '), title: label},
+        h('strong', null, name),
+        h('span', null, calendarSegmentLabel(props))
+    );
+}
+
+function renderTeamWeek(h, calendar, employeeFilter, selectEmployee) {
+    const zone = 'Europe/Prague';
+    const monday = luxon.DateTime.fromJSDate(calendar.view.currentStart, {zone, locale: 'cs'});
+    const today = luxon.DateTime.now().setZone(zone).toISODate();
+    const days = Array.from({length: 7}, (_, index) => {
+        const date = monday.plus({days: index});
+        const key = date.toISODate();
+        return {key, label: date.toFormat('ccc d. M.'), today: key === today, shifts: new Map()};
+    });
+    const employees = new Map();
+    for (const option of employeeFilter.options) {
+        if (option.value) employees.set(option.value, option.text);
+    }
+    const employeesWithFilter = new Set(employees.keys());
+
+    // Both the month and the team week receive one segment per occupied day.
+    for (const event of calendar.getEvents().sort((a, b) => a.start - b.start)) {
+        const day = days.find(item => item.key === event.startStr.slice(0, 10));
+        if (!day) continue;
+        const id = String(event.extendedProps.employeeId);
+        if (!employees.has(id)) employees.set(id, event.extendedProps.owner);
+        if (!day.shifts.has(id)) day.shifts.set(id, []);
+        day.shifts.get(id).push(event);
+    }
+
+    function dayHeader(day) {
+        return h('th', {key: day.key, scope: 'col', 'aria-current': day.today ? 'date' : undefined},
+            h('time', {dateTime: day.key}, day.label));
+    }
+
+    function shiftButton(event) {
+        const props = event.extendedProps;
+        const continuation = props.overnightSegment && !props.overnightFirstSegment;
+        const offered = props.status === 'offered';
+        const time = calendarSegmentLabel(props);
+        const detail = props.position;
+        const label = `${event.title} · ${props.dateStr} · ${props.statusLabel}`;
+        const edit = employeesWithFilter.has(String(props.employeeId))
+            ? () => selectEmployee(props.employeeId) : null;
+        return h('button', {
+            key: event.id, type: 'button', title: label, 'aria-label': label,
+            className: 'team-shift' + (offered ? ' is-offered' : '') + (continuation ? ' is-continuation' : ''),
+            onClick: () => openShiftModal(event, edit)
+        }, h('span', null, time), !continuation && detail && h('small', null, detail));
+    }
+
+    function employeeRow([id, name]) {
+        const label = `Zobrazit týden zaměstnance ${name}`;
+        return h('tr', {key: id},
+            h('th', {scope: 'row'}, employeesWithFilter.has(id)
+                ? h('button', {type: 'button', 'aria-label': label, title: label, onClick: () => selectEmployee(id)},
+                    name, h('span', {'aria-hidden': 'true'}, '›'))
+                : name),
+            days.map(day => h('td', {key: day.key, className: day.today ? 'is-today' : ''},
+                day.shifts.get(id)?.map(shiftButton)))
+        );
+    }
+
+    const rows = [...employees].sort((a, b) => a[1].localeCompare(b[1], 'cs'));
+    return h('div', {className: 'team-week', role: 'region', 'aria-label': 'Týdenní rozvrh týmu', tabIndex: 0},
+        h('table', {'aria-label': 'Směny podle zaměstnanců'},
+            h('thead', null, h('tr', null,
+                h('th', {scope: 'col'}, `Tým (${rows.length})`),
+                days.map(dayHeader))),
+            h('tbody', null, rows.length ? rows.map(employeeRow) :
+                h('tr', null, h('td', {colSpan: 8}, 'Žádní zaměstnanci k zobrazení.'))),
+            rows.length > 0 && h('tfoot', null, h('tr', null,
+                h('th', {scope: 'row'}, 'Počet lidí'),
+                days.map(day => h('td', {key: day.key}, day.shifts.size || '–'))))
+        )
+    );
 }
 
 function closeShiftModal() {
@@ -915,8 +1025,8 @@ function initEuropeanTemplateDatePickers() {
         picker.querySelector('[data-eu-date-panel]').hidden = true;
         picker.querySelector('[data-eu-date-trigger]').setAttribute('aria-expanded', 'false');
     };
-    const rangeGroup = picker => picker.closest('[data-template-date-range], [data-manager-date-range]');
-    const isManagerDateFilter = picker => Boolean(picker.closest('[data-manager-date-range]'));
+    const rangeGroup = picker => picker.closest('[data-template-date-range], [data-filter-date-range]');
+    const isManagerDateFilter = picker => Boolean(picker.closest('[data-filter-date-range]'));
     const startFor = picker => rangeGroup(picker)?.querySelector('[data-date-role="start"]');
     const allowed = (picker, iso) => {
         const groupStart = startFor(picker);
@@ -1029,6 +1139,17 @@ function initEuropeanTemplateDatePickers() {
             picker.dataset.currentMonth = String(nextMonth.month);
             render(picker);
         });
+        panel.querySelector('[data-eu-date-clear]')?.addEventListener('click', () => {
+            setValue(picker, '');
+            close(picker);
+            trigger.focus({preventScroll: true});
+        });
+        picker.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !panel.hidden) {
+                close(picker);
+                trigger.focus({preventScroll: true});
+            }
+        });
         panel.querySelector('[data-eu-date-done]').addEventListener('click', () => close(picker));
     });
 
@@ -1039,7 +1160,69 @@ function initEuropeanTemplateDatePickers() {
     });
 }
 
+function initDashboardReturn() {
+    const main = document.getElementById('dashboardMain');
+    if (!main) return;
+    const key = 'shift_swap_dashboard_return';
+    const panels = [...main.querySelectorAll('.manager-collapsible')];
+    function remember(form) {
+        const anchor = form.closest('.upcoming-row, #market-filters, #manager-shifts, section[id]') ||
+            (form.closest('#shiftDetailModal') && document.getElementById('section-calendar'));
+        const state = {
+            time: Date.now(), path: location.pathname, y: window.scrollY,
+            anchor: anchor?.id, top: anchor?.getBoundingClientRect().top,
+            open: panels.map(panel => panel.open),
+            view: location.hash,
+            calendar: calendarInstance?.view.type,
+            date: calendarInstance?.getDate().toISOString(),
+            employee: document.getElementById('calendarEmployeeFilter')?.value
+        };
+        try { sessionStorage.setItem(key, JSON.stringify(state)); } catch {}
+    }
+    // Native formdata also fires for form.submit() after a confirmation dialog.
+    document.addEventListener('formdata', event => {
+        if (event.target.closest('#dashboardMain, #shiftDetailModal, #drawerProfileForm')) remember(event.target);
+    });
+    main.addEventListener('click', event => {
+        const link = event.target.closest('[data-reset-filter]');
+        if (link && !event.ctrlKey && !event.metaKey && !event.shiftKey) remember(link);
+    });
+    let state;
+    try {
+        state = JSON.parse(sessionStorage.getItem(key));
+        sessionStorage.removeItem(key);
+    } catch { return; }
+    if (!state || state.path !== location.pathname || Date.now() - state.time > 60000) return;
+    const messages = document.getElementById('dashboard-messages');
+    if (messages && state.y > 150) {
+        messages.classList.add('return-messages');
+        window.setTimeout(() => messages.classList.remove('return-messages'), 6500);
+    }
+    panels.forEach((panel, index) => {
+        if (state.open[index]) panel.open = true;
+    });
+    const anchor = document.getElementById(state.anchor);
+    if (anchor?.matches('.upcoming-row')) anchor.open = true;
+    const restore = () => {
+        const y = anchor?.getClientRects().length
+            ? window.scrollY + anchor.getBoundingClientRect().top - state.top : state.y;
+        window.scrollTo({top: y, behavior: 'instant'});
+    };
+    // The calendar above the form can grow after its shifts arrive.
+    const observer = new ResizeObserver(restore);
+    observer.observe(main);
+    const input = new AbortController();
+    const stop = () => { observer.disconnect(); input.abort(); };
+    for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+        window.addEventListener(type, stop, {signal: input.signal, passive: true});
+    }
+    window.setTimeout(stop, 2500);
+    requestAnimationFrame(restore);
+    return state;
+}
+
 document.addEventListener('DOMContentLoaded', function() {
+    const dashboardReturn = initDashboardReturn();
     initManagerShiftDateTime();
     initShiftTemplateTimePickers();
     initEuropeanTemplateDatePickers();
@@ -1110,6 +1293,28 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         const moveUrlTemplate = calendarEl.dataset.moveUrlTemplate;
         const employeeFilter = document.getElementById('calendarEmployeeFilter');
+        if (employeeFilter && dashboardReturn?.employee) employeeFilter.value = dashboardReturn.employee;
+        const showTeam = document.getElementById('calendarShowTeam');
+        const compactMonth = window.matchMedia('(max-width: 819px)');
+        const weeklyView = () => isManagerCalendar && !employeeFilter.value ? 'teamWeek' : 'timeGridWeek';
+        const toolbar = () => ({
+            left: 'title',
+            center: 'prev,next today',
+            right: `dayGridMonth,${weeklyView()}`
+        });
+        const selectEmployee = (id, weekDate) => {
+            employeeFilter.value = String(id);
+            showTeam.classList.toggle('hidden', !employeeFilter.value);
+            calendarInstance.batchRendering(() => {
+                calendarInstance.setOption('headerToolbar', toolbar());
+                const current = calendarInstance.view.type;
+                if (weekDate || (current !== 'dayGridMonth' && current !== weeklyView())) {
+                    calendarInstance.changeView(weeklyView(), weekDate);
+                } else {
+                    calendarInstance.refetchEvents();
+                }
+            });
+        };
         const moveShift = async function(info) {
             const shiftId = info.event.extendedProps.shiftId;
             const moveUrl = moveUrlTemplate.replace('/0/move/', `/${shiftId}/move/`);
@@ -1127,28 +1332,43 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (!response.ok) {
                     info.revert();
                     window.alert(result.error || 'Směnu se nepodařilo přesunout.');
+                } else {
+                    calendarInstance.refetchEvents();
                 }
             } catch (error) {
                 info.revert();
                 window.alert('Při ukládání směny došlo k chybě. Zkuste to znovu.');
             }
         };
+        const monthView = dashboardReturn?.calendar
+            ? dashboardReturn.calendar === 'dayGridMonth' : !isManagerCalendar;
         calendarInstance = new FullCalendar.Calendar(calendarEl, {
-            initialView: 'dayGridMonth',
+            initialView: monthView ? 'dayGridMonth' : weeklyView(),
+            initialDate: dashboardReturn?.date,
+            views: isManagerCalendar ? {
+                teamWeek: {
+                    duration: {weeks: 1},
+                    content: (_, h) => renderTeamWeek(h, calendarInstance, employeeFilter, selectEmployee)
+                }
+            } : {},
             locale: 'cs',
             timeZone: 'Europe/Prague',
             firstDay: 1,
             height: 'auto',
             fixedWeekCount: false,
-            dayMaxEvents: 3,
+            dayMaxEvents: compactMonth.matches ? 0 : 2,
             moreLinkClick: 'popover',
+            moreLinkContent: ({num}, h) => compactMonth.matches
+                ? h('span', {className: 'month-count'}, num,
+                    h('span', {className: 'month-status-dots', 'aria-hidden': 'true'},
+                        h('i', {className: 'assigned'}), h('i', {className: 'market'}), h('i', {className: 'offered'})))
+                : `+${num} ${num < 5 ? 'další' : 'dalších'}`,
+            moreLinkHint: () => 'Zobrazit všechny směny tohoto dne',
+            closeHint: 'Zavřít',
+            dayPopoverFormat: {weekday: 'long', day: 'numeric', month: 'long'},
             slotEventOverlap: false,
             allDaySlot: false,
-            headerToolbar: {
-                left: 'prev,next today',
-                center: 'title',
-                right: 'dayGridMonth,timeGridWeek'
-            },
+            headerToolbar: toolbar(),
             buttonText: {
                 today: 'Dnes',
                 month: 'Měsíc',
@@ -1157,8 +1377,9 @@ document.addEventListener('DOMContentLoaded', function() {
             editable: isManagerCalendar,
             eventStartEditable: isManagerCalendar,
             eventDurationEditable: isManagerCalendar,
+            // A cached month contains read-only day segments, not the editable shifts of the time grid.
+            lazyFetching: false,
             events: async function(fetchInfo) {
-                const viewType = calendarInstance.view.type;
                 const url = new URL(eventsUrl, window.location.origin);
                 if (isManagerCalendar) {
                     url.searchParams.set('all', '1');
@@ -1173,9 +1394,9 @@ document.addEventListener('DOMContentLoaded', function() {
                 const events = await response.json();
                 if (!Array.isArray(events)) throw new Error('Server vrátil neplatná data kalendáře.');
                 const timedEvents = events.map(annotateCalendarEventTimes);
-                return viewType === 'dayGridMonth'
-                    ? timedEvents.flatMap(splitMultiDayCalendarEvent)
-                    : timedEvents;
+                return calendarInstance.view.type === 'timeGridWeek'
+                    ? timedEvents
+                    : timedEvents.flatMap(splitMultiDayCalendarEvent);
             },
             eventSourceFailure: function(error) {
                 console.error('Načtení kalendáře selhalo:', error);
@@ -1198,84 +1419,57 @@ document.addEventListener('DOMContentLoaded', function() {
                 minute: '2-digit',
                 hour12: false
             },
-            eventContent: function(arg) {
-                if (arg.view.type !== 'dayGridMonth') {
-                    const content = document.createElement('span');
-                    content.className = 'calendar-week-content';
-                    const time = document.createElement('time');
-                    time.className = 'calendar-week-time';
-                    const formatDateTime = value => value
-                        ? new Intl.DateTimeFormat('cs-CZ', {dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Prague'}).format(value)
-                        : '';
-                    const formatTime = value => value
-                        ? new Intl.DateTimeFormat('cs-CZ', {hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Europe/Prague'}).format(value)
-                        : '';
-                    const eventProps = arg.event.extendedProps;
-                    const overnight = Boolean(eventProps.calendarOvernight);
-                    const startsThisSegment = arg.isStart || arg.timeText.startsWith(eventProps.calendarStartTime || '');
-                    const endsThisSegment = arg.isEnd || arg.timeText.includes(eventProps.calendarEndTime || '\u0000');
-                    if (overnight && !startsThisSegment) {
-                        time.textContent = endsThisSegment ? `↳ do ${eventProps.calendarEndTime}` : '↳ pokračuje';
-                    } else if (overnight) {
-                        time.textContent = `${eventProps.calendarStartTime}–${eventProps.calendarEndTime}`;
-                    } else {
-                        const timeRange = arg.timeText.match(/(\d{2}:\d{2})\D+(\d{2}:\d{2})/);
-                        time.textContent = timeRange ? `${timeRange[1]}–${timeRange[2]}` : arg.timeText;
-                    }
-                    content.title = `${arg.event.title} · ${formatDateTime(arg.event.start)}–${formatDateTime(arg.event.end)}`;
-                    const title = document.createElement('span');
-                    title.className = 'calendar-week-title';
-                    title.textContent = arg.event.title;
-                    content.append(time);
-                    if (!overnight || startsThisSegment) content.append(title);
-                    return {domNodes: [content]};
-                }
-                if (arg.event.extendedProps.overnightSegment) {
-                    const label = document.createElement('span');
-                    label.title = arg.event.title;
-                    if (arg.event.extendedProps.overnightFirstSegment) {
-                        label.className = 'calendar-overnight-time';
-                        label.textContent = `${arg.event.extendedProps.overnightStartTime}–${arg.event.extendedProps.overnightEndTime}`;
-                    } else {
-                        label.className = 'calendar-overnight-continuation';
-                        label.textContent = arg.event.extendedProps.overnightLastSegment
-                            ? `↳ do ${arg.event.extendedProps.overnightEndTime}`
-                            : '↳ pokračuje';
-                    }
-                    return {domNodes: [label]};
-                }
+            eventContent: function(arg, h) {
+                if (arg.view.type === 'dayGridMonth') return renderMonthShift(h, arg.event);
                 const content = document.createElement('span');
-                content.className = 'calendar-event-content';
+                content.className = 'calendar-week-content';
                 const time = document.createElement('time');
-                time.className = 'calendar-event-time';
-                time.dateTime = arg.event.start ? arg.event.start.toISOString() : '';
-                time.textContent = arg.event.start
-                    ? new Intl.DateTimeFormat('cs-CZ', {hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Europe/Prague'}).format(arg.event.start)
+                time.className = 'calendar-week-time';
+                const formatDateTime = value => value
+                    ? new Intl.DateTimeFormat('cs-CZ', {dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Prague'}).format(value)
                     : '';
+                const eventProps = arg.event.extendedProps;
+                const overnight = Boolean(eventProps.calendarOvernight);
+                const startsThisSegment = arg.isStart || arg.timeText.startsWith(eventProps.calendarStartTime || '');
+                const endsThisSegment = arg.isEnd || arg.timeText.includes(eventProps.calendarEndTime || '\u0000');
+                if (overnight && !startsThisSegment) {
+                    time.textContent = endsThisSegment ? `↳ do ${eventProps.calendarEndTime}` : '↳ pokračuje';
+                } else if (overnight) {
+                    time.textContent = `${eventProps.calendarStartTime}–${eventProps.calendarEndTime}`;
+                } else {
+                    const timeRange = arg.timeText.match(/(\d{2}:\d{2})\D+(\d{2}:\d{2})/);
+                    time.textContent = timeRange ? `${timeRange[1]}–${timeRange[2]}` : arg.timeText;
+                }
+                content.title = `${arg.event.title} · ${formatDateTime(arg.event.start)}–${formatDateTime(arg.event.end)}`;
                 const title = document.createElement('span');
-                title.className = 'calendar-event-title';
+                title.className = 'calendar-week-title';
                 title.textContent = arg.event.title;
-                title.title = arg.event.title;
-                content.append(time, title);
+                content.append(time);
+                if (!overnight || startsThisSegment) content.append(title);
                 return {domNodes: [content]};
             },
             displayEventEnd: true,
             eventClick: function(info) {
-                openShiftModal(info.event);
+                const edit = isManagerCalendar && info.view.type === 'dayGridMonth'
+                    ? () => selectEmployee(info.event.extendedProps.employeeId, info.event.start) : null;
+                openShiftModal(info.event, edit);
             },
             eventDrop: moveShift,
             eventResize: moveShift
         });
         calendarInstance.render();
+        compactMonth.addEventListener('change', () => {
+            calendarInstance.setOption('dayMaxEvents', compactMonth.matches ? 0 : 2);
+        });
         if (employeeFilter) {
-            employeeFilter.addEventListener('change', function() {
-                calendarInstance.refetchEvents();
-            });
+            showTeam.classList.toggle('hidden', !employeeFilter.value);
+            showTeam.addEventListener('click', () => selectEmployee(''));
+            employeeFilter.addEventListener('change', () => selectEmployee(employeeFilter.value));
         }
     }
 
     if (document.getElementById('section-shifts')) {
-        const hash = window.location.hash;
+        const hash = dashboardReturn?.view || window.location.hash;
         let initialView = 'all';
 
         if (hash === '#moje-smeny') initialView = 'shifts';

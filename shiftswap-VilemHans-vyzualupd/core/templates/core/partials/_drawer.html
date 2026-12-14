@@ -1,7 +1,7 @@
 {% load core_tags %}
 <div id="drawerOverlay" class="fixed inset-0 bg-slate-900/40 dark:bg-black/60 backdrop-blur-xs z-40 opacity-0 pointer-events-none transition-opacity duration-200 ease-out"></div>
 
-<aside id="drawerSidebar" aria-label="Navigační panel"
+<aside id="drawerSidebar" aria-label="Navigační panel" inert
        class="fixed top-0 left-0 h-full w-80 max-w-[85vw] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 shadow-xl z-50 transform -translate-x-full transition-transform duration-200 ease-out flex flex-col">
 
     <div class="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
@@ -42,6 +42,26 @@
                 </div>
             </div>
         </div>
+
+        <details class="drawer-profile">
+            <summary>Můj profil a konto</summary>
+            <form method="post" action="{% url 'update_profile' %}" id="drawerProfileForm">
+                {% csrf_token %}
+                <label>Jméno
+                    <input name="first_name" autocomplete="given-name" maxlength="150" value="{{ request.user.first_name }}">
+                </label>
+                <label>Příjmení
+                    <input name="last_name" autocomplete="family-name" maxlength="150" value="{{ request.user.last_name }}">
+                </label>
+                <label>E-mail
+                    <input type="email" name="email" autocomplete="email" maxlength="254" value="{{ request.user.email }}">
+                </label>
+                <div class="flex items-center justify-between gap-2">
+                    <button type="submit" class="px-3 py-2 rounded bg-indigo-600 text-white text-xs">Uložit profil</button>
+                    <a href="{% url 'password_change' %}" class="text-xs text-indigo-600 dark:text-indigo-400 underline">Změnit heslo</a>
+                </div>
+            </form>
+        </details>
 
         <div class="grid grid-cols-2 gap-2 mt-3 text-center">
             <div class="bg-white dark:bg-slate-800 p-2 rounded border border-slate-200 dark:border-slate-700">
