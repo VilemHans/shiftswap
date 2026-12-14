@@ -1,4 +1,4 @@
-# ShiftSwap
+﻿# ShiftSwap
 
 ## Local development
 
@@ -39,3 +39,22 @@ that database before starting the app. Local debug mode continues to use
 
 The application refuses to start in production mode if the secret key, host
 list, or database URL is missing, and rejects `*` in the production host list.
+
+## Planning and reminders
+
+Managers can save weekly shift templates and generate matching shifts for up to
+12 weeks. Employees can download upcoming shifts as an `.ics` calendar file
+from the shifts panel.
+
+To create an in-app and email reminder during the 24 hours before a shift,
+schedule this command to run hourly with the same environment and database as
+the application:
+
+```powershell
+python manage.py send_shift_reminders
+```
+
+The command records each reminder on the shift so repeated runs do not send it
+again. Configure SMTP as described in `EMAIL_CONFIGURATION.md` for email
+delivery. The demo-data script only runs with `DJANGO_DEBUG=True` and without
+`DATABASE_URL`.

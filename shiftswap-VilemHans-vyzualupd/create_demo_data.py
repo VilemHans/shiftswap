@@ -3,6 +3,11 @@ import django
 from datetime import timedelta
 from django.utils import timezone
 
+if os.environ.get('DJANGO_DEBUG', '').strip().lower() not in ('1', 'true', 'yes'):
+    raise SystemExit('Demo data can only be created when DJANGO_DEBUG=True.')
+if os.environ.get('DATABASE_URL', '').strip():
+    raise SystemExit('Demo data cannot be created while DATABASE_URL is configured.')
+
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'shift_swap.settings')
 django.setup()
 
@@ -60,7 +65,7 @@ Shift.objects.get_or_create(
     company=company,
     start_time=now + timedelta(days=2, hours=8),
     end_time=now + timedelta(days=2, hours=16),
-    defaults={'note': 'Potřebuji volno (lékař)', 'status': 'offered'}
+    defaults={'note': 'Nabízím směnu k výměně', 'status': 'offered'}
 )
 
 Shift.objects.get_or_create(
