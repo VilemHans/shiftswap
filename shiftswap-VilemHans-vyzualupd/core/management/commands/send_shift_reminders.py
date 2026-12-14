@@ -5,6 +5,7 @@ from django.conf import settings
 from django.core.mail import send_mail
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 
 from core.models import Notification, Shift
@@ -18,25 +19,23 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         now = timezone.now()
-        upcoming_ids = Shift.objects.filter(
+        upcoming = Shift.objects.filter(
+            company_id=F('user__profile__company_id'),
+            user__profile__is_active=True,
             status='assigned',
             user__is_active=True,
             start_time__gt=now,
             start_time__lte=now + timedelta(hours=24),
             reminder_sent_at__isnull=True,
-        ).order_by('start_time').values_list('id', flat=True)
+        ).order_by('start_time')
+        upcoming_ids = upcoming.values_list('id', flat=True)
 
         sent = 0
         for shift_id in list(upcoming_ids):
             with transaction.atomic():
-                shift = Shift.objects.select_for_update().select_related(
-                    'user', 'company', 'position',
-                ).filter(
-                    pk=shift_id,
-                    status='assigned',
-                    user__is_active=True,
-                    reminder_sent_at__isnull=True,
-                ).first()
+                shift = upcoming.select_for_update(of=('self',)).select_related(
+                    'user', 'company',
+                ).filter(pk=shift_id).first()
                 if not shift or shift.start_time <= now or shift.start_time > now + timedelta(hours=24):
                     continue
 

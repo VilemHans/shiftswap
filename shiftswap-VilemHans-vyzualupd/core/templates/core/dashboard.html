@@ -4,9 +4,9 @@
 {% block title %}Smart Shift-Swap — Správa a výměna směn{% endblock %}
 
 {% block extra_head %}
-<script src="https://cdn.jsdelivr.net/npm/luxon@3.5.0/build/global/luxon.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.10/index.global.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@fullcalendar/luxon3@6.1.10/index.global.min.js"></script>
+{% for src, integrity in calendar_scripts %}
+<script src="{{ src }}" integrity="{{ integrity }}" crossorigin="anonymous"></script>
+{% endfor %}
 {% endblock %}
 
 {% block content %}
@@ -27,7 +27,7 @@
                         bg-slate-100 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200
                     {% endif %}">
                     <span>{{ message }}</span>
-                    <button type="button" onclick="this.parentElement.remove()" class="opacity-60 hover:opacity-100 p-1" aria-label="Zavřít upozornění">
+                    <button type="button" data-action="dismiss-message" class="opacity-60 hover:opacity-100 p-1" aria-label="Zavřít upozornění">
                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                             <line x1="18" y1="6" x2="6" y2="18"></line>
                             <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -46,20 +46,20 @@
             </div>
             <div class="dashboard-welcome-actions">
                 {% if is_manager %}
-                <button type="button" class="dashboard-action-primary bg-indigo-600 text-white border border-transparent" onclick="focusManagerShiftForm()">＋ Nová směna</button>
-                <button type="button" class="dashboard-action-secondary bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700" onclick="switchView('calendar')">Otevřít kalendář</button>
+                <button type="button" class="dashboard-action-primary bg-indigo-600 text-white border border-transparent" data-action="new-shift">＋ Nová směna</button>
+                <button type="button" class="dashboard-action-secondary bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700" data-open-view="calendar">Otevřít kalendář</button>
                 {% else %}
-                <button type="button" class="dashboard-action-primary bg-indigo-600 text-white border border-transparent" onclick="switchView('shifts')">Moje směny</button>
-                <button type="button" class="dashboard-action-secondary bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700" onclick="switchView('market')">Najít směnu</button>
+                <button type="button" class="dashboard-action-primary bg-indigo-600 text-white border border-transparent" data-open-view="shifts">Moje směny</button>
+                <button type="button" class="dashboard-action-secondary bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700" data-open-view="market">Najít směnu</button>
                 {% endif %}
             </div>
         </section>
 
         <nav class="dashboard-mobile-nav" aria-label="Rychlá navigace">
-            <button type="button" class="quick-pill is-active bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="all" onclick="switchView('all')">Přehled</button>
-            <button type="button" class="quick-pill bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="shifts" onclick="switchView('shifts')">Moje směny</button>
-            <button type="button" class="quick-pill bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="market" onclick="switchView('market')">Burza směn</button>
-            <button type="button" class="quick-pill bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="calendar" onclick="switchView('calendar')">Kalendář</button>
+            <button type="button" class="quick-pill is-active bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="all" data-open-view="all">Přehled</button>
+            <button type="button" class="quick-pill bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="shifts" data-open-view="shifts">Moje směny</button>
+            <button type="button" class="quick-pill bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="market" data-open-view="market">Burza směn</button>
+            <button type="button" class="quick-pill bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="calendar" data-open-view="calendar">Kalendář</button>
         </nav>
 
         <div class="dashboard-stats mb-5 grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
@@ -206,7 +206,7 @@
                 <span class="text-slate-400 dark:text-slate-600">·</span>
                 <span class="text-slate-500 dark:text-slate-400">Zobrazen pouze vybraný modul</span>
             </div>
-            <button type="button" onclick="switchView('all')"
+            <button type="button" data-open-view="all"
                     class="px-2.5 py-1 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-medium transition">
                 Zobrazit vše
             </button>

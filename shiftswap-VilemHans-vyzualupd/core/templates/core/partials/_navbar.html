@@ -37,29 +37,29 @@
 
         <!-- Center: Quick View Filter Pills -->
         <div class="hidden lg:flex items-center bg-slate-100 dark:bg-slate-800/80 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-400">
-            <button type="button" onclick="switchView('all')" class="quick-pill px-3 py-1 rounded-md transition text-slate-900 dark:text-white bg-white dark:bg-slate-700 shadow-2xs font-semibold" data-pill-view="all">
+            <button type="button" data-open-view="all" class="quick-pill px-3 py-1 rounded-md transition text-slate-900 dark:text-white bg-white dark:bg-slate-700 shadow-2xs font-semibold" data-pill-view="all">
                 Vše
             </button>
-            <button type="button" onclick="switchView('shifts')" class="quick-pill px-3 py-1 rounded-md transition hover:text-slate-900 dark:hover:text-white" data-pill-view="shifts">
+            <button type="button" data-open-view="shifts" class="quick-pill px-3 py-1 rounded-md transition hover:text-slate-900 dark:hover:text-white" data-pill-view="shifts">
                 Moje směny
                 {% if shifts_total %}
                     <span class="ml-1 text-[10px] text-slate-500 dark:text-slate-400 font-normal">({{ shifts_total }})</span>
                 {% endif %}
             </button>
-            <button type="button" onclick="switchView('market')" class="quick-pill px-3 py-1 rounded-md transition hover:text-slate-900 dark:hover:text-white" data-pill-view="market">
+            <button type="button" data-open-view="market" class="quick-pill px-3 py-1 rounded-md transition hover:text-slate-900 dark:hover:text-white" data-pill-view="market">
                 Burza
                 {% if market_total %}
                     <span class="ml-1 text-[10px] text-amber-700 dark:text-amber-400 font-semibold">({{ market_total }})</span>
                 {% endif %}
             </button>
-            <button type="button" onclick="switchView('calendar')" class="quick-pill px-3 py-1 rounded-md transition hover:text-slate-900 dark:hover:text-white" data-pill-view="calendar">
+            <button type="button" data-open-view="calendar" class="quick-pill px-3 py-1 rounded-md transition hover:text-slate-900 dark:hover:text-white" data-pill-view="calendar">
                 Kalendář
             </button>
         </div>
 
         <!-- Right: Dark Mode Toggle, User workspace badge & Logout -->
         <div class="flex items-center gap-2 sm:gap-3">
-            <button id="themeToggleBtn" type="button" onclick="toggleTheme()" aria-label="Přepnout tmavý / světlý režim" title="Přepnout tmavý / světlý režim"
+            <button id="themeToggleBtn" type="button" data-action="toggle-theme" aria-label="Přepnout tmavý / světlý režim" title="Přepnout tmavý / světlý režim"
                     class="p-2 rounded-md text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition">
                 <svg id="themeIconSun" class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                     <circle cx="12" cy="12" r="5"></circle>

@@ -3,6 +3,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
 from django.contrib.auth.models import User
+from django.contrib.auth.signals import user_logged_in
 from django.db.models.signals import pre_delete
 from django.dispatch import receiver
 from django.utils import timezone
@@ -278,3 +279,76 @@ def close_pending_requests_before_shift_delete(sender, instance, **kwargs):
         Q(shift=instance) | Q(offered_shift=instance),
         status='pending',
     ).update(status='cancelled')
+
+
+@receiver(user_logged_in)
+def start_activity_timer(sender, request, **kwargs):
+    if request is not None:
+        request.session['last_activity'] = timezone.now().timestamp()
+
+
+class AccountSecurity(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE, primary_key=True)
+    session_version = models.PositiveBigIntegerField(default=0)
+    encrypted_totp = models.TextField(blank=True)
+    last_step = models.BigIntegerField(default=-1)
+    recovery_hashes = models.JSONField(default=list)
+
+
+class AuthLimit(models.Model):
+    key = models.CharField(max_length=64, primary_key=True)
+    attempts = models.PositiveIntegerField(default=0)
+    blocked_until = models.DateTimeField(null=True)
+    expires_at = models.DateTimeField(db_index=True)
+    alerted = models.BooleanField(default=False)
+
+
+class SecurityEvent(models.Model):
+    class Kind(models.TextChoices):
+        LOGIN = 'login', 'Úspěšné přihlášení'
+        PASSWORD_FAILED = 'password_failed', 'Neúspěšné přihlášení'
+        FACTOR_FAILED = 'factor_failed', 'Chybný ověřovací kód'
+        PASSWORD_LIMIT = 'password_limit', 'Přihlášení dočasně zablokováno'
+        FACTOR_LIMIT = 'factor_limit', 'Ověřování dočasně zablokováno'
+        SOURCE_LIMIT = 'source_limit', 'Limit pokusů z jedné adresy'
+        FACTOR_SETUP = 'factor_setup', 'Nastavení dvoufázového ověření'
+        RECOVERY = 'recovery', 'Použit záložní kód'
+        LOGOUT_ALL = 'logout_all', 'Odhlášení ze všech zařízení'
+        PASSWORD_CHANGED = 'password_changed', 'Změna hesla'
+        PASSWORD_RESET = 'password_reset', 'Nastavení hesla přes e-mail'
+        EMAIL_CHANGED = 'email_changed', 'Změna e-mailu'
+        CREATED = 'created', 'Vytvoření účtu'
+        ENABLED = 'enabled', 'Aktivace účtu'
+        DISABLED = 'disabled', 'Deaktivace účtu'
+        MANAGER = 'manager', 'Přidělena role manažera'
+        EMPLOYEE = 'employee', 'Přidělena role zaměstnance'
+        POSITIONS = 'positions', 'Změna pracovních pozic'
+        PERMISSIONS = 'permissions', 'Změna oprávnění v administraci'
+        MEMBERSHIP = 'membership', 'Změna příslušnosti k firmě'
+
+    ALERTS = (Kind.PASSWORD_LIMIT, Kind.FACTOR_LIMIT, Kind.SOURCE_LIMIT, Kind.RECOVERY)
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='Čas')
+    kind = models.CharField(max_length=32, choices=Kind.choices, verbose_name='Událost')
+    company = models.ForeignKey(Company, null=True, on_delete=models.SET_NULL, verbose_name='Firma')
+    # Snapshot identifiers and display names. Never resolve a historical account
+    # through its current company or attach unverified login form values.
+    account_id = models.PositiveBigIntegerField(null=True, verbose_name='ID účtu')
+    account_label = models.CharField(max_length=150, blank=True, verbose_name='Účet')
+    actor_id = models.PositiveBigIntegerField(null=True, verbose_name='ID správce')
+    actor_label = models.CharField(max_length=150, blank=True, verbose_name='Provedl')
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        verbose_name = 'Bezpečnostní událost'
+        verbose_name_plural = 'Bezpečnostní události'
+        indexes = [
+            models.Index(fields=['company', '-created_at', '-id'], name='security_company_time'),
+            models.Index(fields=['account_id', '-created_at', '-id'], name='security_account_time'),
+        ]
+
+    @property
+    def alert(self):
+        return self.kind in self.ALERTS
+
+    def __str__(self):
+        return self.get_kind_display()

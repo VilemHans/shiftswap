@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views
+from . import auth_views, views
 
 urlpatterns = [
     path('', views.dashboard, name='dashboard'),
@@ -21,7 +21,7 @@ urlpatterns = [
     path('delete-shift/<int:shift_id>/', views.delete_shift, name='delete_shift'),
     path('profile/update/', views.update_profile, name='update_profile'),
     path('password/change/', views.password_change, name='password_change'),
-    path('password/reset/', views.password_reset, name='password_reset'),
+    path('password/reset/', auth_views.password_reset, name='password_reset'),
     path('employee/create/', views.create_employee, name='create_employee'),
     path('employee/<int:user_id>/manage/', views.manage_employee, name='manage_employee'),
     path('position/create/', views.create_position, name='create_position'),
@@ -31,5 +31,10 @@ urlpatterns = [
     path('company/register/', views.register_company, name='register_company'),
     path('company/activate/<uidb64>/<token>/', views.activate_company, name='activate_company'),
     path('login/', views.login_view, name='login'),
+    path('login/verify/', auth_views.operator_verify, name='operator_verify'),
+    path('security/history/', views.security_events, name='security_history'),
+    path('security/company/', views.security_events, {'team': True}, name='company_security'),
+    path('session/status/', auth_views.session_status, name='session_status'),
+    path('logout/all/', auth_views.logout_all, name='logout_all'),
     path('logout/', views.logout_view, name='logout'),
 ]

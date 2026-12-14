@@ -56,10 +56,18 @@
                 <label>E-mail
                     <input type="email" name="email" autocomplete="email" maxlength="254" value="{{ request.user.email }}">
                 </label>
+                <label>Současné heslo při změně e-mailu
+                    <input type="password" name="current_password" autocomplete="current-password" maxlength="1024">
+                </label>
                 <div class="flex items-center justify-between gap-2">
                     <button type="submit" class="px-3 py-2 rounded bg-indigo-600 text-white text-xs">Uložit profil</button>
                     <a href="{% url 'password_change' %}" class="text-xs text-indigo-600 dark:text-indigo-400 underline">Změnit heslo</a>
                 </div>
+            </form>
+            <a class="block mb-3 text-xs text-indigo-600 dark:text-indigo-400 underline" href="{% url 'security_history' %}">Historie mého účtu</a>
+            <form method="post" action="{% url 'logout_all' %}" data-confirm="Odhlásit se na všech zařízeních včetně tohoto?">
+                {% csrf_token %}
+                <button type="submit" class="text-xs text-rose-700 dark:text-rose-300 underline">Odhlásit ze všech zařízení</button>
             </form>
         </details>
 
@@ -78,7 +86,7 @@
     <nav class="flex-1 p-3 overflow-y-auto space-y-1 text-xs">
         <div class="px-2 py-1 text-[10px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Pohledy</div>
 
-        <button type="button" onclick="switchView('all'); closeDrawer();" data-drawer-view="all"
+        <button type="button" data-drawer-view="all"
                 class="drawer-nav-item w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700 dark:text-slate-300">
             <div class="flex items-center gap-2.5">
                 <svg class="w-4 h-4 text-slate-500 dark:text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
@@ -92,7 +100,7 @@
             <span class="text-[10px] text-slate-400 dark:text-slate-500">Vše</span>
         </button>
 
-        <button type="button" onclick="switchView('shifts'); closeDrawer();" data-drawer-view="shifts"
+        <button type="button" data-drawer-view="shifts"
                 class="drawer-nav-item w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700 dark:text-slate-300">
             <div class="flex items-center gap-2.5">
                 <svg class="w-4 h-4 text-slate-500 dark:text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
@@ -105,7 +113,7 @@
             </span>
         </button>
 
-        <button type="button" onclick="switchView('calendar'); closeDrawer();" data-drawer-view="calendar"
+        <button type="button" data-drawer-view="calendar"
                 class="drawer-nav-item w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700 dark:text-slate-300">
             <div class="flex items-center gap-2.5">
                 <svg class="w-4 h-4 text-slate-500 dark:text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
@@ -118,7 +126,7 @@
             </div>
         </button>
 
-        <button type="button" onclick="switchView('market'); closeDrawer();" data-drawer-view="market"
+        <button type="button" data-drawer-view="market"
                 class="drawer-nav-item w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700 dark:text-slate-300">
             <div class="flex items-center gap-2.5">
                 <svg class="w-4 h-4 text-amber-600 dark:text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
@@ -134,7 +142,7 @@
         </button>
 
         <div class="pt-3 border-t border-slate-100 dark:border-slate-800 mt-2">
-            <button type="button" onclick="toggleTheme()"
+            <button type="button" data-action="toggle-theme"
                     class="w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition">
                 <div class="flex items-center gap-2.5">
                     <svg class="w-4 h-4 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">

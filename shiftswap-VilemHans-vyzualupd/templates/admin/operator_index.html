@@ -1,0 +1,12 @@
+{% extends "admin/index.html" %}
+{% block content %}
+{% if security_alert_count %}
+    <ul class="messagelist">
+        <li class="warning">
+            Bezpečnostní upozornění za posledních 24 hodin: {{ security_alert_count }}.
+            <a href="{% url 'admin:core_securityevent_changelist' %}?recent_alerts=yes">Zobrazit upozornění</a>
+        </li>
+    </ul>
+{% endif %}
+{{ block.super }}
+{% endblock %}

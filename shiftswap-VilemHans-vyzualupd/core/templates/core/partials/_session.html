@@ -1,0 +1,6 @@
+{% load static %}
+{% if user.is_authenticated %}
+<script defer src="{% static 'core/js/session.js' %}" data-url="{% url 'session_status' %}"
+        data-login="{% url 'login' %}" data-user="{{ user.pk }}" data-token="{{ csrf_token }}"
+        data-idle="{{ request.idle_limit }}"></script>
+{% endif %}

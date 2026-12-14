@@ -1,0 +1,43 @@
+{% extends "core/base.html" %}
+{% block title %}Ověření správce — ShiftSwap{% endblock %}
+{% block content %}
+<main class="max-w-md mx-auto p-6">
+  <section class="space-y-4 p-6 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-slate-100">
+    {% if codes %}
+      <h1 class="text-lg font-semibold">Uložte si záložní kódy</h1>
+      <p>Každý kód lze použít jednou místo kódu z aplikace. Uložte je do správce hesel. Po odchodu ze stránky už se nezobrazí.</p>
+      <div class="space-y-1">{% for code in codes %}<code class="block text-xs">{{ code }}</code>{% endfor %}</div>
+      <a class="block text-center px-4 py-2 rounded-md bg-indigo-600 text-white" href="{{ next }}">Mám uloženo, pokračovat</a>
+    {% elif setup_required %}
+      <h1 class="text-lg font-semibold">Účet čeká na aktivaci ověřování</h1>
+      <p>Provozovatel musí nejprve spárovat ověřovací aplikaci na serveru. Po spárování se přihlaste znovu.</p>
+      <a class="block underline" href="{% url 'login' %}">Zpět k přihlášení</a>
+    {% else %}
+      <h1 class="text-lg font-semibold">{% if setup %}Nastavení ověřování správce{% else %}Ověření správce{% endif %}</h1>
+      {% if setup %}
+        <p>V aplikaci Google Authenticator klepněte na <strong>+</strong> a zvolte <strong>Naskenovat QR kód</strong>. Potom sem zadejte šestimístný kód z aplikace.</p>
+        <img src="{{ setup_qr }}" alt="QR kód pro přidání účtu ShiftSwap do ověřovací aplikace"
+             class="block mx-auto rounded-md" style="max-width:100%;height:auto;image-rendering:pixelated">
+        <details>
+          <summary class="cursor-pointer underline">Zadat klíč ručně</summary>
+          <p class="mt-2">Zvolte časový klíč (TOTP) a zadejte tento klíč pro ShiftSwap.</p>
+          <code class="block mt-2" style="overflow-wrap:anywhere">{{ setup }}</code>
+        </details>
+        <p class="text-xs">QR kód ani klíč nikomu neposílejte.</p>
+      {% else %}
+        <p>Zadejte šestimístný kód z ověřovací aplikace nebo jeden ze záložních kódů.</p>
+      {% endif %}
+      {% if wait %}<p role="alert">Další pokus bude možný za {{ wait }} s.</p>
+      {% elif failed %}<p role="alert" class="text-rose-700 dark:text-rose-300">Kód je neplatný nebo už byl použit. Zkuste nový kód.</p>{% endif %}
+      <form method="post" class="space-y-3">
+        {% csrf_token %}
+        <label class="block" for="code">Ověřovací kód</label>
+        <input id="code" name="code" type="text" autocomplete="one-time-code" {% if setup %}inputmode="numeric"{% else %}autofocus{% endif %} required maxlength="20" spellcheck="false" autocapitalize="none"
+               class="w-full px-3 py-2 border rounded-md bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700">
+        <button type="submit" class="w-full px-4 py-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white">Ověřit a přihlásit se</button>
+      </form>
+      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="text-xs underline">Zrušit přihlášení</button></form>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

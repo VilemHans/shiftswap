@@ -1,13 +1,13 @@
 from django import forms
 from django.contrib.auth import authenticate
-from django.contrib.auth.forms import AuthenticationForm
+from django.contrib.auth.forms import AuthenticationForm, PasswordResetForm
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from datetime import datetime, time, timedelta, timezone as datetime_timezone
+from .access import company_shifts, is_operator
 from .models import (
-    Company,
     Position,
     Profile,
     Shift,
@@ -16,6 +16,17 @@ from .models import (
     clamp_shift_end_time,
     get_company_login_name,
 )
+
+
+class EmployeeInvitationForm(PasswordResetForm):
+    # The same email address may belong to accounts at multiple companies.
+    def __init__(self, employee):
+        super().__init__({'email': employee.email})
+        self.employee = employee
+
+    def get_users(self, email):
+        if self.employee.email == email and self.employee.is_active:
+            yield self.employee
 
 
 class CompanyAuthenticationForm(AuthenticationForm):
@@ -29,6 +40,16 @@ class CompanyAuthenticationForm(AuthenticationForm):
         label='Uživatelské jméno',
     )
 
+    @staticmethod
+    def resolve_profile(company_code, login_name):
+        profiles = Profile.objects.filter(
+            company__isnull=False, login_name=login_name,
+        ).select_related('user', 'company')
+        if company_code:
+            return profiles.filter(company__code__iexact=company_code).first()
+        matches = list(profiles.order_by('pk')[:2])
+        return matches[0] if len(matches) == 1 else None
+
     def clean(self):
         cleaned_data = self.cleaned_data
         company_code = (cleaned_data.get('company_code') or '').strip()
@@ -37,16 +58,7 @@ class CompanyAuthenticationForm(AuthenticationForm):
         if not login_name or not password:
             return cleaned_data
 
-        profiles = Profile.objects.filter(
-            company__isnull=False,
-            login_name=login_name,
-        ).select_related('user', 'company')
-        if company_code:
-            profile = profiles.filter(company__code__iexact=company_code).first()
-        else:
-            matches = list(profiles.order_by('pk')[:2])
-            profile = matches[0] if len(matches) == 1 else None
-
+        profile = self.resolve_profile(company_code, login_name)
         if profile:
             user = authenticate(
                 self.request,
@@ -61,14 +73,18 @@ class CompanyAuthenticationForm(AuthenticationForm):
 
         # Keep platform administrators with no company profile able to use
         # their existing global account when a company code is not supplied.
-        if not company_code and not profiles.exists():
+        if not profile and not company_code and not Profile.objects.filter(company__isnull=False, login_name=login_name).exists():
             user = authenticate(self.request, username=login_name, password=password)
-            if user is not None and user.is_superuser:
+            profile = getattr(user, 'profile', None)
+            if user is not None and is_operator(user) and not (profile and profile.company_id):
                 self.confirm_login_allowed(user)
                 self.user_cache = user
                 self.profile = None
                 return cleaned_data
 
+        elif not profile:
+            # Unknown or ambiguous names must also perform password hashing.
+            User().set_password(password)
         raise ValidationError(
             'Kód firmy, uživatelské jméno nebo heslo není správné.'
         )
@@ -142,9 +158,13 @@ class CompanyRegistrationForm(forms.Form):
         return cleaned_data
 
 
+def _employee_shifts(user):
+    profile = getattr(user, 'profile', None)
+    return company_shifts(profile.company if profile else None).filter(user=user)
+
+
 def has_overlapping_shift(user, start_time, end_time, exclude_shift_id=None):
-    qs = Shift.objects.filter(
-        user=user,
+    qs = _employee_shifts(user).filter(
         start_time__lt=end_time,
         end_time__gt=start_time,
     )
@@ -156,9 +176,9 @@ def has_overlapping_shift(user, start_time, end_time, exclude_shift_id=None):
 def has_rest_violation(user, start_time, end_time, exclude_shift_id=None, minimum_rest_hours=None):
     if minimum_rest_hours is None:
         profile = getattr(user, 'profile', None)
-        company = profile.company if profile and profile.company else Company.objects.first()
+        company = profile.company if profile else None
         minimum_rest_hours = company.minimum_rest_hours if company else 11
-    qs = Shift.objects.filter(user=user)
+    qs = _employee_shifts(user)
     if exclude_shift_id is not None:
         qs = qs.exclude(id=exclude_shift_id)
     rest = timedelta(hours=minimum_rest_hours)
@@ -193,8 +213,7 @@ def has_shift_length_violation(start_time, end_time):
 
 
 def get_hours_in_period(user, period_start, period_end, exclude_shift_id=None, company=None):
-    qs = Shift.objects.filter(
-        user=user,
+    qs = _employee_shifts(user).filter(
         start_time__lt=period_end,
         end_time__gt=period_start,
     )
@@ -214,7 +233,7 @@ def get_weekly_hours(user, week_start, exclude_shift_id=None):
 
 def has_weekly_limit_violation(user, start_time, end_time, exclude_shift_id=None):
     profile = getattr(user, 'profile', None)
-    company = profile.company if profile and profile.company else Company.objects.first()
+    company = profile.company if profile else None
     maximum = company.maximum_weekly_hours if company else 40
     week_start = get_week_start(start_time)
     last_week_start = get_week_start(end_time - timedelta(microseconds=1))
@@ -227,6 +246,18 @@ def has_weekly_limit_violation(user, start_time, end_time, exclude_shift_id=None
             return True
         week_start = week_end
     return False
+
+
+def _set_schedule_choices(form, profile):
+    if not profile or profile.role != 'manager' or not profile.is_active or not profile.company_id:
+        form.fields['position'].queryset = Position.objects.none()
+        return
+    form.fields['employee_id'].queryset = User.objects.filter(
+        profile__company=profile.company,
+        profile__is_active=True,
+        is_active=True,
+    ).order_by('profile__login_name')
+    form.fields['position'].queryset = Position.objects.filter(company=profile.company)
 
 
 class ShiftTemplateForm(forms.Form):
@@ -269,14 +300,7 @@ class ShiftTemplateForm(forms.Form):
                     else 'w-full px-2 py-1.5 border rounded dark:bg-slate-800'
                 ),
             })
-        if manager_profile and manager_profile.company:
-            company = manager_profile.company
-            self.fields['employee_id'].queryset = User.objects.filter(
-                profile__company=company,
-                profile__is_active=True,
-                is_active=True,
-            ).order_by('profile__login_name')
-            self.fields['position'].queryset = Position.objects.filter(company=company)
+        _set_schedule_choices(self, manager_profile)
 
     def clean_name(self):
         return self.cleaned_data['name'].strip()
@@ -343,19 +367,7 @@ class ShiftCreateForm(forms.ModelForm):
         self.manager_profile = manager_profile
         self.cleaned_company = None
 
-        if manager_profile and manager_profile.company:
-            self.fields['employee_id'].queryset = User.objects.filter(
-                profile__company=manager_profile.company,
-                profile__is_active=True,
-                is_active=True,
-            ).order_by('profile__login_name')
-            self.fields['position'].queryset = Position.objects.filter(company=manager_profile.company)
-        else:
-            self.fields['employee_id'].queryset = User.objects.filter(
-                profile__is_active=True,
-                is_active=True,
-            ).order_by('profile__login_name')
-            self.fields['position'].queryset = Position.objects.all()
+        _set_schedule_choices(self, manager_profile)
 
         dt_formats = ['%d.%m.%Y %H:%M', '%Y-%m-%dT%H:%M', '%Y-%m-%dT%H:%M:%S', '%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M']
         self.fields['start_time'].input_formats = dt_formats
@@ -373,6 +385,8 @@ class ShiftCreateForm(forms.ModelForm):
         if not (target_user and start_dt and end_dt):
             return cleaned_data
 
+        if not (1 < start_dt.year < 9999 and 1 < end_dt.year < 9999):
+            raise ValidationError("Zadejte platné datum směny.")
         if end_dt <= start_dt:
             raise ValidationError("Konec směny musí být až po jejím začátku.")
 
@@ -385,8 +399,7 @@ class ShiftCreateForm(forms.ModelForm):
         if has_weekly_limit_violation(target_user, start_dt, end_dt):
             raise ValidationError(f"Zaměstnanec {get_company_login_name(target_user)} by překročil maximální týdenní dotace.")
         target_profile = getattr(target_user, 'profile', None)
-        manager_company = self.manager_profile.company if self.manager_profile else None
-        company = manager_company or (target_profile.company if target_profile else None) or Company.objects.first()
+        company = self.manager_profile.company if self.manager_profile else None
         if not company:
             raise ValidationError("Není definována žádná provozovna pro přiřazení směny.")
         if not target_profile or not target_profile.is_active or not target_user.is_active:

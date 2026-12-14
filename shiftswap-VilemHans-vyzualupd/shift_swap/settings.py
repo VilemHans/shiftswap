@@ -44,10 +44,36 @@ if '*' in ALLOWED_HOSTS and not DEBUG:
     raise ImproperlyConfigured('DJANGO_ALLOWED_HOSTS must not contain * outside debug mode.')
 
 
+# Trust proxy TLS information only when the edge overwrites the header and
+# the application is unreachable except through that proxy.
+if not DEBUG and os.environ.get('DJANGO_TRUST_PROXY_HTTPS') == '1':
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+SECURE_SSL_REDIRECT = not DEBUG
+SECURE_HSTS_SECONDS = 0 if DEBUG else 3600
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'same-origin'
+SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin'
+X_FRAME_OPTIONS = 'DENY'
+SESSION_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_HTTPONLY = True
+CSRF_COOKIE_SAMESITE = 'Lax'
+if not DEBUG:
+    SESSION_COOKIE_NAME = '__Host-sessionid'
+    CSRF_COOKIE_NAME = '__Host-csrftoken'
+    if len(SECRET_KEY) < 50 or len(set(SECRET_KEY)) < 5 or SECRET_KEY.startswith('django-insecure-'):
+        raise ImproperlyConfigured('Set DJANGO_SECRET_KEY to a long, random production key.')
+
+SESSION_IDLE_SECONDS = 30 * 60
+OPERATOR_IDLE_SECONDS = 15 * 60
+
 # Application definition
 
 INSTALLED_APPS = [
-    'django.contrib.admin',
+    'shift_swap.admin_config.OperatorAdminConfig',
     'django.contrib.auth',
     'django.contrib.contenttypes',
     'django.contrib.sessions',
@@ -57,11 +83,13 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'core.headers.BrowserSecurity',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'core.security.SessionGuard',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -71,7 +99,7 @@ ROOT_URLCONF = 'shift_swap.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
+        'DIRS': [BASE_DIR / 'templates'],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -90,12 +118,17 @@ WSGI_APPLICATION = 'shift_swap.wsgi.application'
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
 database_url = os.environ.get('DATABASE_URL', '').strip()
+if DEBUG and database_url:
+    raise ImproperlyConfigured('Local debug mode requires SQLite. Unset DATABASE_URL or disable DJANGO_DEBUG.')
 if database_url:
     parsed_database_url = urlparse(database_url)
     if parsed_database_url.scheme not in ('postgres', 'postgresql') or not parsed_database_url.hostname:
         raise ImproperlyConfigured('DATABASE_URL must be a PostgreSQL connection URL.')
 
     database_query = parse_qs(parsed_database_url.query)
+    sslmode = database_query.get('sslmode', ['require'])[0]
+    if not DEBUG and sslmode not in ('require', 'verify-ca', 'verify-full'):
+        raise ImproperlyConfigured('Production PostgreSQL connections require TLS.')
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.postgresql',
@@ -106,7 +139,7 @@ if database_url:
             'PORT': parsed_database_url.port or 5432,
             'CONN_MAX_AGE': int(os.environ.get('DB_CONN_MAX_AGE', '60')),
             'OPTIONS': {
-                'sslmode': database_query.get('sslmode', ['require'])[0],
+                'sslmode': sslmode,
                 **({'sslrootcert': unquote(database_query['sslrootcert'][0])} if 'sslrootcert' in database_query else {}),
             },
         },
@@ -125,6 +158,8 @@ else:
     raise ImproperlyConfigured('Set DATABASE_URL to a persistent PostgreSQL database for production.')
 
 
+PASSWORD_RESET_TIMEOUT = 3600
+
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
 
@@ -134,6 +169,7 @@ AUTH_PASSWORD_VALIDATORS = [
     },
     {
         'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+        'OPTIONS': {'min_length': 15},
     },
     {
         'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
@@ -178,5 +214,5 @@ DEFAULT_FROM_EMAIL = os.environ.get('DJANGO_DEFAULT_FROM_EMAIL', EMAIL_HOST_USER
 EMAIL_BACKEND = (
     'django.core.mail.backends.smtp.EmailBackend'
     if EMAIL_HOST
-    else 'django.core.mail.backends.console.EmailBackend'
+    else ('django.core.mail.backends.console.EmailBackend' if DEBUG else 'django.core.mail.backends.smtp.EmailBackend')
 )

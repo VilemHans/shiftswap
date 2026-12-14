@@ -6,7 +6,7 @@
 
 {% block content %}
     <div class="absolute top-4 right-4">
-        <button id="themeToggleBtn" type="button" onclick="toggleTheme()" aria-label="Přepnout tmavý / světlý režim" title="Přepnout tmavý / světlý režim"
+        <button id="themeToggleBtn" type="button" data-action="toggle-theme" aria-label="Přepnout tmavý / světlý režim" title="Přepnout tmavý / světlý režim"
                 class="login-touch-target inline-flex items-center justify-center p-2 rounded-md text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition">
             <svg id="themeIconSun" class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                 <circle cx="12" cy="12" r="5"></circle>
@@ -33,15 +33,23 @@
                 </svg>
             </div>
             <h1 class="text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">Smart Shift-Swap</h1>
-            <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">Přihlaste se ke svému pracovnímu účtu</p>
+            <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">{% if admin_login %}Přihlášení do administrace{% else %}Přihlaste se ke svému pracovnímu účtu{% endif %}</p>
         </div>
 
         <div class="bg-white dark:bg-slate-900 p-6 sm:p-7 rounded-lg border border-slate-200 dark:border-slate-800 shadow-sm transition-colors">
-            {% if form.errors %}
+            {% if wait %}
+                <p role="alert" class="mb-4 text-sm text-rose-700 dark:text-rose-300">
+                    Příliš mnoho pokusů. Další přihlášení zkuste za {{ wait }} s.
+                </p>
+            {% elif form.errors %}
                 <div class="mb-4 p-3 rounded-md bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-sm text-rose-700 dark:text-rose-300" role="alert" aria-live="assertive">
                     <div class="font-medium">Chyba při přihlášení</div>
                     <div class="mt-1 text-xs text-rose-600 dark:text-rose-400">
-                        Zkontrolujte kód firmy, uživatelské jméno a heslo. Kód firmy potřebujete, pokud se stejné jméno používá ve více firmách.
+                        {% if admin_login %}
+                            Zkontrolujte uživatelské jméno a heslo správce platformy.
+                        {% else %}
+                            Zkontrolujte kód firmy, uživatelské jméno a heslo. Kód firmy potřebujete, pokud se stejné jméno používá ve více firmách.
+                        {% endif %}
                     </div>
                 </div>
             {% endif %}
@@ -58,6 +66,7 @@
                 {% csrf_token %}
                 <input type="hidden" name="next" value="{{ next }}">
 
+                {% if not admin_login %}
                 <div>
                     <label for="id_company_code" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
                         Kód firmy <span class="font-normal text-slate-500 dark:text-slate-400">(pokud je jméno ve více firmách)</span>
@@ -69,6 +78,7 @@
                     <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Kód najdete v pozvánce od manažera nebo v nastavení firmy.</p>
                 </div>
 
+                {% endif %}
                 <div>
                     <label for="id_username" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
                         Uživatelské jméno
@@ -89,7 +99,7 @@
                         <input type="password" name="password" id="id_password" required autocomplete="current-password"
                                class="login-touch-target w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition"
                                placeholder="••••••••">
-                        <button id="togglePasswordBtn" type="button" onclick="togglePasswordVisibility()" aria-controls="id_password" aria-pressed="false" aria-label="Zobrazit heslo"
+                        <button id="togglePasswordBtn" type="button" data-action="toggle-password" aria-controls="id_password" aria-pressed="false" aria-label="Zobrazit heslo"
                                 class="login-touch-target login-password-toggle">
                             <svg class="login-eye-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.8" aria-hidden="true">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z"></path>
@@ -128,38 +138,38 @@
             <div class="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800">
                 <div class="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">Rychlé vyplnění testovacího účtu:</div>
                 <div class="grid grid-cols-2 gap-1.5 text-xs">
-                    <button type="button" onclick="fillCredentials('{{ demo_company_code|escapejs }}', 'jan', 'heslo123')"
+                    <button type="button" data-demo-company="{{ demo_company_code }}" data-demo-login="jan" data-demo-password="heslo123"
                             class="login-touch-target px-2.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-left transition flex items-center justify-between">
                         <span class="font-medium text-slate-900 dark:text-white">jan</span>
                         <span class="text-[10px] text-slate-400">směny</span>
                     </button>
-                    <button type="button" onclick="fillCredentials('{{ demo_company_code|escapejs }}', 'petr', 'heslo123')"
+                    <button type="button" data-demo-company="{{ demo_company_code }}" data-demo-login="petr" data-demo-password="heslo123"
                             class="login-touch-target px-2.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-left transition flex items-center justify-between">
                         <span class="font-medium text-slate-900 dark:text-white">petr</span>
                         <span class="text-[10px] text-slate-400">burza</span>
                     </button>
-                    <button type="button" onclick="fillCredentials('{{ demo_company_code|escapejs }}', 'admin', 'heslo123')"
+                    <button type="button" data-demo-company="{{ demo_company_code }}" data-demo-login="admin" data-demo-password="heslo123"
                             class="login-touch-target px-2.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-left transition flex items-center justify-between">
                         <span class="font-medium text-slate-900 dark:text-white">admin</span>
                         <span class="text-[10px] text-slate-400">manažer</span>
                     </button>
-                    <button type="button" onclick="fillCredentials('{{ demo_company_code|escapejs }}', 'vilem', 'heslo123')"
+                    <button type="button" data-demo-company="{{ demo_company_code }}" data-demo-login="vilem" data-demo-password="heslo123"
                             class="login-touch-target px-2.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-left transition flex items-center justify-between">
                         <span class="font-medium text-slate-900 dark:text-white">vilem</span>
                         <span class="text-[10px] text-slate-400">účet</span>
                     </button>
-                    <button type="button" onclick="fillCredentials('{{ demo_company_code|escapejs }}', 'neexistujici-ucet', 'spatne-heslo')"
+                    <button type="button" data-demo-company="{{ demo_company_code }}" data-demo-login="neexistujici-ucet" data-demo-password="spatne-heslo"
                             class="login-touch-target px-2.5 rounded border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-left transition flex items-center justify-between">
                         <span class="font-medium">Vyzkoušet chybu</span>
                         <span class="text-[10px] text-rose-500 dark:text-rose-400">neplatné</span>
                     </button>
                     {% if test_company_code %}
-                    <button type="button" onclick="fillCredentials('{{ test_company_code|escapejs }}', 'jan', 'heslo123')"
+                    <button type="button" data-demo-company="{{ test_company_code }}" data-demo-login="jan" data-demo-password="heslo123"
                             class="login-touch-target px-2.5 rounded border border-violet-200 dark:border-violet-900 bg-violet-50 dark:bg-violet-950/30 hover:bg-violet-100 dark:hover:bg-violet-950/60 text-violet-700 dark:text-violet-300 text-left transition flex items-center justify-between">
                         <span class="font-medium">jan</span>
                         <span class="text-[10px] text-violet-500 dark:text-violet-400">test firma</span>
                     </button>
-                    <button type="button" onclick="fillCredentials('{{ test_company_code|escapejs }}', 'admin', 'heslo123')"
+                    <button type="button" data-demo-company="{{ test_company_code }}" data-demo-login="admin" data-demo-password="heslo123"
                             class="login-touch-target px-2.5 rounded border border-violet-200 dark:border-violet-900 bg-violet-50 dark:bg-violet-950/30 hover:bg-violet-100 dark:hover:bg-violet-950/60 text-violet-700 dark:text-violet-300 text-left transition flex items-center justify-between">
                         <span class="font-medium">admin</span>
                         <span class="text-[10px] text-violet-500 dark:text-violet-400">test firma</span>

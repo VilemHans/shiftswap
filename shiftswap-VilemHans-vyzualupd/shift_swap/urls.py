@@ -17,11 +17,12 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import path, include
 from django.contrib.auth import views as auth_views
+from core.auth_views import AuditedPasswordResetConfirmView
 
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('', include('core.urls')),  # Propojení s aplikací core
-    path('password-reset-confirm/<uidb64>/<token>/', auth_views.PasswordResetConfirmView.as_view(
+    path('password-reset-confirm/<uidb64>/<token>/', AuditedPasswordResetConfirmView.as_view(
         template_name='core/registration/password_reset_confirm.html',
     ), name='password_reset_confirm'),
     path('password-reset-complete/', auth_views.PasswordResetCompleteView.as_view(

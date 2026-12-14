@@ -13,6 +13,8 @@ class DashboardNavigationTests(TestCase):
         self.company = Company.objects.create(name="Test Company")
         self.user1 = User.objects.create_user(username="jan", password="password123")
         self.user2 = User.objects.create_user(username="petr", password="password123")
+        Profile.objects.create(user=self.user1, company=self.company)
+        Profile.objects.create(user=self.user2, company=self.company)
 
         now = timezone.now()
         self.shift1 = Shift.objects.create(
@@ -132,7 +134,6 @@ class DashboardNavigationTests(TestCase):
         self.assertEqual(self.shift1.user, self.user1)
 
     def test_company_isolation_in_market(self):
-        Profile.objects.create(user=self.user1, company=self.company, role='employee')
         other_company = Company.objects.create(name="Other Company")
         user3 = User.objects.create_user(username="karel", password="password123")
         Profile.objects.create(user=user3, company=other_company, role='employee')
@@ -173,7 +174,6 @@ class DashboardNavigationTests(TestCase):
         self.assertFalse(ShiftRequest.objects.filter(shift=overlapping_shift, accepted_by=self.user1).exists())
 
     def test_manager_create_shift(self):
-        Profile.objects.create(user=self.user1, company=self.company, role='employee')
         manager = User.objects.create_user(username="sef", password="password123")
         Profile.objects.create(user=manager, company=self.company, role='manager')
 
@@ -214,8 +214,6 @@ class DashboardNavigationTests(TestCase):
         self.assertFalse(Shift.objects.filter(note='Kolizní směna').exists())
 
     def test_swap_log_records_who_and_when(self):
-        Profile.objects.create(user=self.user1, company=self.company, role='employee')
-        Profile.objects.create(user=self.user2, company=self.company, role='employee')
         manager = User.objects.create_user(username="sef", password="password123")
         Profile.objects.create(user=manager, company=self.company, role='manager')
 
@@ -293,8 +291,6 @@ class DashboardNavigationTests(TestCase):
             self.assertEqual(response.status_code, 405, f"GET {url} should return 405")
 
     def test_manager_approve_and_reject_request(self):
-        Profile.objects.create(user=self.user1, company=self.company, role='employee')
-        Profile.objects.create(user=self.user2, company=self.company, role='employee')
         manager = User.objects.create_user(username="sef", password="password123")
         Profile.objects.create(user=manager, company=self.company, role='manager')
 
@@ -361,7 +357,6 @@ class DashboardNavigationTests(TestCase):
         self.assertEqual(self.shift1.status, 'offered')
 
     def test_create_shift_invalid_inputs(self):
-        Profile.objects.create(user=self.user1, company=self.company, role='employee')
         other_company = Company.objects.create(name="Other Company")
         outsider = User.objects.create_user(username="cizak", password="password123")
         Profile.objects.create(user=outsider, company=other_company, role='employee')
@@ -438,8 +433,6 @@ class DashboardNavigationTests(TestCase):
         self.assertEqual(len(resp_p2.context['shifts']), 3)
 
     def test_manager_calendar_filters_employees_and_moves_shift(self):
-        Profile.objects.create(user=self.user1, company=self.company, role='employee')
-        Profile.objects.create(user=self.user2, company=self.company, role='employee')
         manager = User.objects.create_user(username="manager", password="password123")
         Profile.objects.create(user=manager, company=self.company, role='manager')
         self.client.force_login(manager)
@@ -474,8 +467,8 @@ class DashboardNavigationTests(TestCase):
         self.assertEqual(response.status_code, 403)
 
     def test_manager_can_configure_positions_and_company_limits(self):
-        Profile.objects.create(user=self.user1, company=self.company, role='manager')
-        Profile.objects.create(user=self.user2, company=self.company, role='employee')
+        self.user1.profile.role = 'manager'
+        self.user1.profile.save(update_fields=['role'])
         self.client.force_login(self.user1)
 
         self.client.post('/position/create/', {'name': 'Pokladna'})
@@ -499,7 +492,8 @@ class DashboardNavigationTests(TestCase):
 
     @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
     def test_manager_invites_employee_with_password_setup_link(self):
-        Profile.objects.create(user=self.user1, company=self.company, role='manager')
+        self.user1.profile.role = 'manager'
+        self.user1.profile.save(update_fields=['role'])
         self.client.force_login(self.user1)
         response = self.client.post('/employee/create/', {
             'username': 'invitee',
@@ -606,8 +600,12 @@ class CompanyLoginAndRegistrationTests(TestCase):
         self.assertEqual(int(self.client.session['_auth_user_id']), existing_user.pk)
 
         activation_path = urlparse(response.context['activation_url']).path
-        activation_response = self.client.get(activation_path)
+        self.assertContains(self.client.get(activation_path), 'Aktivovat firmu')
+        new_user.refresh_from_db()
+        self.assertFalse(new_user.is_active)
+        activation_response = self.client.post(activation_path)
         self.assertRedirects(activation_response, '/login/')
+        self.assertEqual(self.client.post(activation_path).status_code, 400)
         new_user.refresh_from_db()
         self.assertTrue(new_user.is_active)
         self.assertEqual(int(self.client.session['_auth_user_id']), existing_user.pk)

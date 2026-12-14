@@ -1,0 +1,40 @@
+{% extends "core/base.html" %}
+{% block title %}{% if team %}Bezpečnost firmy{% else %}Historie účtu{% endif %} — ShiftSwap{% endblock %}
+{% block content %}
+<main class="audit-page">
+    <div class="audit-tools">
+        <a class="audit-back" href="{% url 'dashboard' %}">← Zpět na přehled směn</a>
+        <button type="button" class="audit-back" data-action="toggle-theme">Přepnout motiv</button>
+    </div>
+    <div class="audit-heading">
+        <div>
+            <h1>{% if team %}Bezpečnostní události firmy{% else %}Historie mého účtu{% endif %}</h1>
+            <p>{{ company.name }} · Pražský čas</p>
+        </div>
+    </div>
+    <section class="audit-list" aria-label="Historie událostí">
+        <nav class="audit-tabs" aria-label="Filtr událostí">
+            <a href="{{ request.path }}" {% if not category %}aria-current="page"{% endif %}>Vše</a>
+            <a href="?category=alerts" {% if category == 'alerts' %}aria-current="page"{% endif %}>Upozornění</a>
+            <a href="?category=login" {% if category == 'login' %}aria-current="page"{% endif %}>Přihlášení</a>
+            <a href="?category=failed" {% if category == 'failed' %}aria-current="page"{% endif %}>Neúspěšné pokusy</a>
+            <a href="?category=accounts" {% if category == 'accounts' %}aria-current="page"{% endif %}>Změny účtů</a>
+        </nav>
+        {% if events %}
+        <ol>
+            {% for event in events %}
+            <li class="audit-row{% if event.alert %} is-alert{% endif %}">
+                <time datetime="{{ event.created_at|date:'c' }}">{{ event.created_at|date:"d.m.Y H:i:s" }}</time>
+                <span class="audit-kind">{{ event.get_kind_display }}</span>
+                {% if team %}<span class="audit-account">{{ event.account_label }}</span>{% endif %}
+                {% if event.actor_label %}<span class="audit-actor">Autor změny · {{ event.actor_label }}</span>{% endif %}
+            </li>
+            {% endfor %}
+        </ol>
+        {% include "core/partials/_pagination.html" with page_obj=events param_name="page" %}
+        {% else %}
+        <p class="audit-empty">Žádné události v tomto výběru.</p>
+        {% endif %}
+    </section>
+</main>
+{% endblock %}

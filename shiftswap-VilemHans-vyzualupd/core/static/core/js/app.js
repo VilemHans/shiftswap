@@ -158,18 +158,56 @@ function focusManagerShiftForm() {
     window.setTimeout(() => employeeField.focus({preventScroll: true}), 350);
 }
 
+document.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const data = button.dataset;
+    if (data.drawerView) {
+        switchView(data.drawerView);
+        closeDrawer();
+    } else if (data.openView) {
+        switchView(data.openView);
+    } else if (data.demoLogin) {
+        fillCredentials(data.demoCompany, data.demoLogin, data.demoPassword);
+    } else {
+        switch (data.action) {
+            case 'dismiss-message': button.parentElement.remove(); break;
+            case 'toggle-theme': toggleTheme(); break;
+            case 'toggle-password': togglePasswordVisibility(); break;
+            case 'close-shift': closeShiftModal(); break;
+            case 'close-confirm': closeConfirmModal(); break;
+            case 'new-shift': focusManagerShiftForm(); break;
+        }
+    }
+});
+
 function getCsrfToken() {
     return document.body.dataset.csrfToken || '';
 }
 
-function buildModalActionForm(actionUrl, label, btnClasses, confirmText) {
-    const confirmAttr = confirmText ? `data-confirm="${confirmText.replace(/"/g, '&quot;')}"` : '';
-    return `
-        <form method="post" action="${actionUrl}" class="inline" ${confirmAttr}>
-            <input type="hidden" name="csrfmiddlewaretoken" value="${getCsrfToken()}">
-            <button type="submit" class="${btnClasses}">${label}</button>
-        </form>
-    `;
+function addModalAction(container, actionUrl, label, btnClasses, confirmText) {
+    const form = document.createElement('form');
+    form.method = 'post';
+    form.action = actionUrl;
+    form.className = 'inline';
+    if (confirmText) form.dataset.confirm = confirmText;
+    const csrf = document.createElement('input');
+    csrf.type = 'hidden';
+    csrf.name = 'csrfmiddlewaretoken';
+    csrf.value = getCsrfToken();
+    const button = document.createElement('button');
+    button.type = 'submit';
+    button.className = btnClasses;
+    button.textContent = label;
+    form.append(csrf, button);
+    container.append(form);
+}
+
+function addModalMessage(container, text, classes) {
+    const message = document.createElement('span');
+    message.className = classes;
+    message.textContent = text;
+    container.append(message);
 }
 
 function openShiftModal(eventObj, onEditTime) {
@@ -189,21 +227,21 @@ function openShiftModal(eventObj, onEditTime) {
 
     const badge = document.getElementById('modalTypeBadge');
     const actionContainer = document.getElementById('modalActionContainer');
-    actionContainer.innerHTML = '';
+    actionContainer.replaceChildren();
 
     if (props.type === 'my_shift') {
         badge.textContent = 'Moje směna';
         badge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800';
 
         if (props.canOffer) {
-            actionContainer.innerHTML = buildModalActionForm(
+            addModalAction(actionContainer,
                 `/offer/${props.shiftId}/`,
                 'Nabídnout k výměně',
                 'px-3 py-1.5 rounded bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs',
                 'Opravdu chcete nabídnout tuto směnu k výměně?'
             );
         } else if (props.canCancelOffer) {
-            actionContainer.innerHTML = buildModalActionForm(
+            addModalAction(actionContainer,
                 `/cancel-offer/${props.shiftId}/`,
                 'Vzít zpět',
                 'px-3 py-1.5 rounded bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-700 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 text-xs font-medium transition shadow-2xs',
@@ -224,27 +262,24 @@ function openShiftModal(eventObj, onEditTime) {
             });
             actionContainer.append(edit);
         } else {
-            actionContainer.innerHTML = '<span class="text-xs text-slate-500">Čas lze upravit přetažením v kalendáři.</span>';
+            addModalMessage(actionContainer, 'Čas lze upravit přetažením v kalendáři.', 'text-xs text-slate-500');
         }
     } else {
         badge.textContent = 'Burza směn';
         badge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800';
 
         if (props.isRequested) {
-            actionContainer.innerHTML = buildModalActionForm(
+            addModalAction(actionContainer,
                 `/cancel-request/${props.shiftId}/`,
                 'Zrušit žádost',
                 'px-3 py-1.5 rounded bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-slate-200 dark:border-slate-700 text-xs font-medium transition shadow-2xs',
                 'Opravdu chcete zrušit svou žádost o tuto směnu?'
             );
         } else if (props.hasConflict) {
-            actionContainer.innerHTML = `
-                <span class="px-3 py-1.5 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-medium">
-                    Překrývá se s vaší směnou
-                </span>
-            `;
+            addModalMessage(actionContainer, 'Překrývá se s vaší směnou',
+                'px-3 py-1.5 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-medium');
         } else {
-            actionContainer.innerHTML = buildModalActionForm(
+            addModalAction(actionContainer,
                 `/request/${props.shiftId}/`,
                 'Mám zájem o směnu',
                 'px-3 py-1.5 rounded bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs',
