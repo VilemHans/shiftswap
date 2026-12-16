@@ -10,8 +10,22 @@
          data-url="{% url 'notification_history' %}" data-read="{% url 'notifications_read' %}" data-latest="{{ latest_notice }}">
     <div class="notice-heading">
         <h2 id="noticeTitle">Oznámení</h2>
+        <button id="noticeSettings" type="button" aria-controls="noticePreferences" aria-expanded="false">Nastavení</button>
         <button type="button" popovertarget="noticePanel" popovertargetaction="hide" aria-label="Zavřít oznámení">×</button>
     </div>
+    <form id="noticePreferences" action="{% url 'notification_preferences' %}" method="post" hidden>
+        {% csrf_token %}
+        <input type="hidden" name="save" value="1">
+        <fieldset>
+            <legend>Která oznámení chcete dostávat?</legend>
+            {% for key, label in notice_options %}
+                <label><input type="checkbox" name="enabled" value="{{ key }}" {% if key not in user_profile.muted_notifications %}checked{% endif %}>{{ label }}</label>
+            {% endfor %}
+        </fieldset>
+        <p>Bezpečnostní upozornění zůstanou zapnutá.</p>
+        <button type="submit">Uložit nastavení</button>
+        <span role="status"></span>
+    </form>
     <div class="notice-toolbar">
         <button type="button" data-filter="all" aria-pressed="true">Vše</button>
         <button type="button" data-filter="unread" aria-pressed="false">Nepřečtené (<span id="noticeCount">{{ notifications_unread_count }}</span>)</button>

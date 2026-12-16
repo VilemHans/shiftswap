@@ -1,7 +1,7 @@
-<div id="confirmActionModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 dark:bg-black/70 backdrop-blur-xs opacity-0 pointer-events-none transition-opacity duration-150">
+<div id="confirmActionModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle" aria-describedby="confirmModalMessage" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 dark:bg-black/70 backdrop-blur-xs opacity-0 pointer-events-none transition-opacity duration-150">
     <div id="confirmActionModalCard" class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-xl max-w-sm w-full overflow-hidden transform scale-95 transition-transform duration-150">
         <div class="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-            <h3 class="text-sm font-semibold text-slate-900 dark:text-white">Potvrzení akce</h3>
+            <h3 id="confirmModalTitle" class="text-sm font-semibold text-slate-900 dark:text-white">Potvrzení akce</h3>
             <button type="button" data-action="close-confirm" class="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition" aria-label="Zavřít">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                     <line x1="18" y1="6" x2="6" y2="18"></line>

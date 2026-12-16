@@ -65,7 +65,7 @@ function closeDrawer() {
     drawerOverlay.classList.add('opacity-0', 'pointer-events-none');
     drawerSidebar.classList.add('-translate-x-full');
     drawerSidebar.inert = true;
-    drawerSidebar.querySelector('.drawer-profile').open = false;
+    drawerSidebar.querySelectorAll('.drawer-profile').forEach(panel => { panel.open = false; });
     drawerSidebar.scrollTop = 0;
     drawerToggleBtn.focus({preventScroll: true});
     drawerToggleBtn.setAttribute('aria-expanded', 'false');
@@ -174,7 +174,10 @@ function addModalAction(container, actionUrl, label, btnClasses, confirmText) {
     form.method = 'post';
     form.action = actionUrl;
     form.className = 'inline';
-    if (confirmText) form.dataset.confirm = confirmText;
+    if (confirmText) {
+        form.dataset.confirm = confirmText;
+        form.dataset.confirmLabel = label;
+    }
     const csrf = document.createElement('input');
     csrf.type = 'hidden';
     csrf.name = 'csrfmiddlewaretoken';
@@ -192,6 +195,19 @@ function addModalMessage(container, text, classes) {
     message.className = classes;
     message.textContent = text;
     container.append(message);
+}
+
+// Keep keyboard focus in the topmost dialog, including confirmations
+// opened from an existing shift detail.
+const dialogFocus = new WeakMap();
+function focusDialog(dialog) {
+    dialogFocus.set(dialog, document.activeElement);
+    dialog.querySelector('button').focus({preventScroll: true});
+}
+function restoreDialogFocus(dialog) {
+    const previous = dialogFocus.get(dialog);
+    dialogFocus.delete(dialog);
+    if (previous?.isConnected) previous.focus({preventScroll: true});
 }
 
 function openShiftModal(eventObj, onEditTime) {
@@ -221,12 +237,30 @@ function openShiftModal(eventObj, onEditTime) {
 
         if (expired) {
             addModalMessage(actionContainer, 'Směna už začala.', 'text-xs text-slate-500');
-        } else if (props.canOffer) {
-            addModalAction(actionContainer,
+        } else if (props.canOffer || props.directPending) {
+            const direct = document.createElement('button');
+            direct.type = 'button';
+            direct.className = 'offer-to-team';
+            direct.textContent = props.directPending ? 'Zobrazit nabídku' : 'Vybrat kolegy';
+            direct.addEventListener('click', () => {
+                const row = document.getElementById('upcoming-' + props.shiftId);
+                if (!row) {
+                    // Let the dashboard find this shift on another page.
+                    location.assign('?my_shift=' + props.shiftId + '#moje-smeny');
+                    return;
+                }
+                closeShiftModal();
+                switchView('shifts');
+                row.open = true;
+                row.querySelector('summary').focus({preventScroll: true});
+                row.scrollIntoView({block: 'start'});
+            });
+            actionContainer.append(direct);
+            if (props.canOffer) addModalAction(actionContainer,
                 `/offer/${props.shiftId}/`,
-                'Nabídnout k výměně',
+                'Nabídnout na burze',
                 'px-3 py-1.5 rounded bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs',
-                'Opravdu chcete nabídnout tuto směnu k výměně?'
+                `Nabídnout směnu ${props.dateStr} na burze?`
             );
         } else if (props.canCancelOffer) {
             addModalAction(actionContainer,
@@ -273,15 +307,17 @@ function openShiftModal(eventObj, onEditTime) {
                 `/request/${props.shiftId}/`,
                 'Mám zájem o směnu',
                 'px-3 py-1.5 rounded bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs',
-                'Opravdu chcete požádat o tuto směnu?'
+                `Požádat o směnu ${props.dateStr} od kolegy ${props.owner}?`
             );
         }
     }
 
     shiftModal.classList.remove('opacity-0', 'pointer-events-none');
     shiftModal.classList.add('opacity-100');
+    shiftModalCard.scrollTop = 0;
     shiftModalCard.classList.remove('scale-95');
     shiftModalCard.classList.add('scale-100');
+    focusDialog(shiftModal);
 }
 
 function formatCalendarDateTime(date) {
@@ -398,13 +434,14 @@ function renderAgendaWeek(h, calendar, selectEmployee) {
         const props = event.extendedProps;
         const manager = props.type === 'manager_shift';
         const label = manager ? props.owner : event.title;
-        const edit = manager ? () => selectEmployee(props.employeeId, event.start) : null;
+        const detail = props.hasConflict ? props.conflictReason : props.position;
+        const edit = manager ? () => selectEmployee(props.employeeId, event.start, props.shiftId) : null;
         const status = props.isRequested || (props.status === 'offered' && props.type !== 'market_shift')
             ? 'offered' : props.type === 'market_shift' ? 'market' : 'assigned';
         return h('button', {key: event.id, type: 'button', className: 'agenda-shift border-transparent ' + status,
             onClick: () => openShiftModal(event, edit)},
             h('span', null, calendarSegmentLabel(props)),
-            h('span', null, label, props.position && h('small', null, props.position)),
+            h('span', null, label, detail && h('small', null, detail)),
             h('span', {'aria-hidden': 'true'}, '›'));
     }
     return h('div', {className: 'week-agenda'},
@@ -414,10 +451,11 @@ function renderAgendaWeek(h, calendar, selectEmployee) {
                 'aria-current': day.key === today ? 'date' : undefined,
                 'aria-pressed': day === current, onClick: chooseDay},
                 day.date.toFormat('ccc'), h('strong', null, day.date.day),
-                day.events.length > 0 && h('i', {'aria-hidden': 'true'})))),
+                h('small', {'aria-hidden': 'true'}, day.events.length || '–')))),
         h('div', {'aria-live': 'polite'}, days.map(day =>
             h('div', {key: day.key, 'data-agenda-date': day.key, hidden: day !== current},
-                h('h3', null, day.date.toFormat('cccc d. MMMM')),
+                h('h3', null, day.date.toFormat('cccc d. MMMM'),
+                    day.events.length > 0 && h('span', null, ' (' + day.events.length + ')')),
                 day.events.length ? day.events.map(shift) : h('p', null, 'Tento den nejsou žádné směny.')))));
 }
 
@@ -509,6 +547,7 @@ function closeShiftModal() {
     shiftModal.classList.add('opacity-0', 'pointer-events-none');
     shiftModalCard.classList.remove('scale-100');
     shiftModalCard.classList.add('scale-95');
+    restoreDialogFocus(shiftModal);
 }
 
 function openConfirmModal(message, form) {
@@ -525,10 +564,13 @@ function openConfirmModal(message, form) {
 
     pendingConfirmForm = form;
     msgEl.textContent = message;
+    msgEl.scrollTop = card.scrollTop = 0;
+    document.getElementById('confirmModalSubmitBtn').textContent = form.dataset.confirmLabel || 'Potvrdit';
     modal.classList.remove('opacity-0', 'pointer-events-none');
     modal.classList.add('opacity-100');
     card.classList.remove('scale-95');
     card.classList.add('scale-100');
+    focusDialog(modal);
 }
 
 function closeConfirmModal() {
@@ -541,6 +583,15 @@ function closeConfirmModal() {
     modal.classList.add('opacity-0', 'pointer-events-none');
     card.classList.remove('scale-100');
     card.classList.add('scale-95');
+    restoreDialogFocus(modal);
+}
+
+function revealPicker(panel) {
+    if (window.matchMedia('(max-width: 700px)').matches) {
+        requestAnimationFrame(() => {
+            if (!panel.hidden) panel.scrollIntoView({block: 'nearest', behavior: 'instant'});
+        });
+    }
 }
 
 function initManagerShiftDateTime() {
@@ -794,6 +845,7 @@ function initManagerShiftDateTime() {
         fields.panel.hidden = false;
         fields.toggle.setAttribute('aria-expanded', 'true');
         update();
+        revealPicker(fields.panel);
     };
     const commitPicker = fields => {
         const date = parseDate(fields.date.value);
@@ -1030,7 +1082,10 @@ function initShiftTemplateTimePickers() {
             pickers.filter(other => other !== picker).forEach(close);
             panel.hidden = !panel.hidden;
             trigger.setAttribute('aria-expanded', String(!panel.hidden));
-            if (!panel.hidden) hourSelect.focus();
+            if (!panel.hidden) {
+                hourSelect.focus();
+                revealPicker(panel);
+            }
         });
         picker.querySelector('[data-template-time-done]').addEventListener('click', () => save(picker));
         hourSelect.addEventListener('change', () => {
@@ -1213,7 +1268,10 @@ function initEuropeanTemplateDatePickers() {
             picker.dataset.currentMonth = String(current.month);
             panel.hidden = !panel.hidden;
             trigger.setAttribute('aria-expanded', String(!panel.hidden));
-            if (!panel.hidden) render(picker);
+            if (!panel.hidden) {
+                render(picker);
+                revealPicker(panel);
+            }
         });
         panel.querySelector('[data-eu-month-prev]').addEventListener('click', () => {
             const nextMonth = monthForIndex(monthIndex({year: Number(picker.dataset.currentYear), month: Number(picker.dataset.currentMonth)}) - 1);
@@ -1256,12 +1314,11 @@ function initRecipientPickers() {
         const empty = form.querySelector('.recipient-empty');
         const updateChoice = () => {
             if (!submit) return;
-            const choice = form.querySelector('input[name=target_user]:checked');
-            submit.disabled = !choice;
-            if (choice) {
-                const name = choice.closest('label').querySelector('span').textContent;
-                form.dataset.confirm = 'Nabídnout směnu ' + form.dataset.shiftTime + ' uživateli ' + name + '?';
-            }
+            const names = [...form.querySelectorAll('input[name=target_user]:checked')]
+                .map(item => item.closest('label').querySelector('span').textContent);
+            submit.disabled = names.length === 0;
+            form.querySelector('.recipient-selection').textContent = names.length ? 'Vybráno (' + names.length + ') · ' + names.join(', ') : '';
+            form.dataset.confirm = 'Odeslat přímou nabídku směny?\n' + form.dataset.shiftTime + '\n' + names.join(', ');
         };
         form.addEventListener('change', updateChoice);
         search?.addEventListener('input', () => {
@@ -1271,8 +1328,6 @@ function initRecipientPickers() {
             for (const option of options) {
                 option.hidden = !normalizeName(option.querySelector('span').textContent).includes(query);
                 if (!option.hidden) matches++;
-                const selected = option.querySelector('input:checked');
-                if (option.hidden && selected) selected.checked = false;
             }
             empty.hidden = matches > 0;
             updateChoice();
@@ -1318,7 +1373,7 @@ function initDashboardReturn() {
     }
     // Native formdata also fires for form.submit() after a confirmation dialog.
     document.addEventListener('formdata', event => {
-        if (event.target.closest('#dashboardMain, #shiftDetailModal, #drawerProfileForm')) remember(event.target);
+        if (event.target.closest('#dashboardMain, #shiftDetailModal, #drawerProfileForm, #shiftPreferences')) remember(event.target);
     });
     main.addEventListener('click', event => {
         const link = event.target.closest('[data-reset-filter]');
@@ -1373,6 +1428,13 @@ function initDashboardReturn() {
 
 document.addEventListener('DOMContentLoaded', function() {
     initRecipientPickers();
+    const filterToggle = document.getElementById('marketFilterToggle');
+    if (filterToggle) {
+        filterToggle.hidden = false;
+        filterToggle.addEventListener('click', () => {
+            filterToggle.setAttribute('aria-expanded', String(filterToggle.getAttribute('aria-expanded') !== 'true'));
+        });
+    }
     const dashboardReturn = initDashboardReturn();
     selectedAgendaDay = dashboardReturn?.agendaDay;
     initManagerShiftDateTime();
@@ -1419,7 +1481,9 @@ document.addEventListener('DOMContentLoaded', function() {
         const form = e.target;
         if (form && form.dataset && form.dataset.confirm && form.dataset.confirmed !== 'true') {
             e.preventDefault();
-            openConfirmModal(form.dataset.confirm, form);
+            const counter = form.querySelector('select[name="offered_shift"]');
+            const detail = counter?.value ? '\nProtisměna – ' + counter.selectedOptions[0].textContent : '';
+            openConfirmModal(form.dataset.confirm + detail, form);
         }
     });
 
@@ -1427,10 +1491,24 @@ document.addEventListener('DOMContentLoaded', function() {
     document.addEventListener('keydown', function(event) {
         if (['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName) || event.target.isContentEditable) return;
 
+        const dialog = pendingConfirmForm ? confirmModal :
+            shiftModal?.classList.contains('opacity-100') ? shiftModal : null;
+        if (dialog) {
+            if (event.key === 'Escape') {
+                if (pendingConfirmForm) closeConfirmModal();
+                else closeShiftModal();
+            } else if (event.key === 'Tab') {
+                const controls = dialog.querySelectorAll('button:not(:disabled)');
+                const first = controls[0], last = controls[controls.length - 1];
+                if (event.target === (event.shiftKey ? first : last)) {
+                    event.preventDefault();
+                    (event.shiftKey ? last : first).focus();
+                }
+            }
+            return;
+        }
         if (event.key === 'Escape') {
             if (isDrawerOpen) closeDrawer();
-            closeShiftModal();
-            closeConfirmModal();
         } else if ((event.key === 'm' || event.key === 'M') && !event.ctrlKey && !event.metaKey && !event.altKey && !isDrawerOpen) {
             openDrawer();
         }
@@ -1453,23 +1531,27 @@ document.addEventListener('DOMContentLoaded', function() {
         const compactMonth = window.matchMedia('(max-width: 819px)');
         const mobileWeek = window.matchMedia('(max-width: 700px)');
         const weeklyView = () => {
-            if (isManagerCalendar && employeeFilter.value) return 'timeGridWeek';
             if (mobileWeek.matches) return 'agendaWeek';
+            if (isManagerCalendar && employeeFilter.value) return 'timeGridWeek';
             return isManagerCalendar ? 'teamWeek' : 'timeGridWeek';
         };
         const toolbar = () => ({
             left: 'title',
-            center: 'prev,next today',
+            center: mobileWeek.matches ? 'prev,next mobileToday' : 'prev,next today',
             right: `dayGridMonth,${weeklyView()}`
         });
-        const selectEmployee = (id, weekDate) => {
+        let timelineTarget;
+        const selectEmployee = (id, weekDate, shiftId) => {
+            timelineTarget = shiftId;
             employeeFilter.value = String(id);
             showTeam.classList.toggle('hidden', !employeeFilter.value);
             calendarInstance.batchRendering(() => {
                 calendarInstance.setOption('headerToolbar', toolbar());
                 const current = calendarInstance.view.type;
                 if (weekDate || (current !== 'dayGridMonth' && current !== weeklyView())) {
-                    calendarInstance.changeView(weeklyView(), weekDate);
+                    // The editable timeline fits one day on phones, the full week on desktop.
+                    const timeline = weekDate && mobileWeek.matches;
+                    calendarInstance.changeView(timeline ? 'timeGridDay' : weeklyView(), weekDate);
                 } else {
                     calendarInstance.refetchEvents();
                 }
@@ -1504,6 +1586,26 @@ document.addEventListener('DOMContentLoaded', function() {
             ? dashboardReturn.calendar === 'dayGridMonth' : !isManagerCalendar;
         calendarInstance = new FullCalendar.Calendar(calendarEl, {
             initialView: monthView ? 'dayGridMonth' : weeklyView(),
+            customButtons: {
+                mobileToday: {
+                    text: 'Dnes',
+                    click() {
+                        selectedAgendaDay = luxon.DateTime.now().setZone('Europe/Prague').toISODate();
+                        const today = calendarEl.querySelector('.agenda-days [aria-current="date"]');
+                        if (today) today.click();
+                        else calendarInstance.today();
+                    }
+                }
+            },
+            dateClick(info) {
+                if (mobileWeek.matches && info.view.type === 'dayGridMonth') {
+                    selectedAgendaDay = info.dateStr;
+                    calendarInstance.changeView('agendaWeek', selectedAgendaDay);
+                }
+            },
+            datesSet(info) {
+                if (info.view.type === 'timeGridDay') selectedAgendaDay = info.startStr.slice(0, 10);
+            },
             initialDate: dashboardReturn?.date,
             views: {
                 agendaWeek: {
@@ -1521,7 +1623,11 @@ document.addEventListener('DOMContentLoaded', function() {
             height: 'auto',
             fixedWeekCount: false,
             dayMaxEvents: compactMonth.matches ? 0 : 2,
-            moreLinkClick: 'popover',
+            moreLinkClick(info) {
+                if (!mobileWeek.matches) return 'popover';
+                selectedAgendaDay = luxon.DateTime.fromJSDate(info.date, {zone: 'Europe/Prague'}).toISODate();
+                return 'agendaWeek';
+            },
             moreLinkContent: ({num}, h) => compactMonth.matches
                 ? h('span', {className: 'month-count'}, num,
                     h('span', {className: 'month-status-dots', 'aria-hidden': 'true'},
@@ -1558,7 +1664,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 const events = await response.json();
                 if (!Array.isArray(events)) throw new Error('Server vrátil neplatná data kalendáře.');
                 const timedEvents = events.map(annotateCalendarEventTimes);
-                return calendarInstance.view.type === 'timeGridWeek'
+                return calendarInstance.view.type.startsWith('timeGrid')
                     ? timedEvents
                     : timedEvents.flatMap(splitMultiDayCalendarEvent);
             },
@@ -1613,6 +1719,15 @@ document.addEventListener('DOMContentLoaded', function() {
                 return {domNodes: [content]};
             },
             displayEventEnd: true,
+            eventDidMount(info) {
+                if (info.view.type !== 'timeGridDay' || info.event.extendedProps.shiftId !== timelineTarget) return;
+                requestAnimationFrame(() => {
+                    const viewport = info.el.closest('.fc-view-harness');
+                    if (!viewport) return;
+                    viewport.scrollTop += info.el.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 45;
+                    timelineTarget = null;
+                });
+            },
             eventClick: function(info) {
                 const edit = isManagerCalendar && info.view.type === 'dayGridMonth'
                     ? () => selectEmployee(info.event.extendedProps.employeeId, info.event.start) : null;
@@ -1660,14 +1775,15 @@ document.addEventListener('DOMContentLoaded', function() {
             target.classList.add('notice-target');
             requestAnimationFrame(() => {
                 target.focus({preventScroll: true});
-                target.scrollIntoView({block: 'center'});
+                target.scrollIntoView({block: target.matches('.upcoming-row') ? 'start' : 'center'});
             });
         } else {
             showDashboard(dashboardReturn?.view || location.hash, true);
         }
         const url = new URL(location.href);
-        if (url.searchParams.has('notice')) {
+        if (url.searchParams.has('notice') || url.searchParams.has('my_shift')) {
             url.searchParams.delete('notice');
+            url.searchParams.delete('my_shift');
             history.replaceState(null, '', url);
         }
         window.addEventListener('hashchange', () => showDashboard(location.hash));

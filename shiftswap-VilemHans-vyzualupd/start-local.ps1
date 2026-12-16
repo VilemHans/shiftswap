@@ -9,7 +9,7 @@ $venvPython = Join-Path $projectRoot '.venv\Scripts\python.exe'
 if (Test-Path $venvPython) {
     & $venvPython --version *> $null
     if ($LASTEXITCODE -eq 0) {
-        & $venvPython manage.py runserver 127.0.0.1:8000
+        & $venvPython manage.py runlocal 127.0.0.1:8000
         exit $LASTEXITCODE
     }
     Write-Host 'The existing virtual environment is broken; rebuilding it.' -ForegroundColor Yellow
@@ -26,5 +26,5 @@ $env:UV_PYTHON_INSTALL_DIR = Join-Path $projectRoot '.uv-python'
 if ($LASTEXITCODE -ne 0) { throw 'Could not create the virtual environment.' }
 & $uv.Source pip install --python $venvPython -r requirements.txt
 if ($LASTEXITCODE -ne 0) { throw 'Could not install project requirements.' }
-& $venvPython manage.py runserver 127.0.0.1:8000
+& $venvPython manage.py runlocal 127.0.0.1:8000
 exit $LASTEXITCODE

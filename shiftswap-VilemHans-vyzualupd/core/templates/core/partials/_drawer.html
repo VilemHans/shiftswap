@@ -43,7 +43,7 @@
             </div>
         </div>
 
-        <details class="drawer-profile">
+        <details class="drawer-profile" name="profile-settings">
             <summary>Můj profil a konto</summary>
             <form method="post" action="{% url 'update_profile' %}" id="drawerProfileForm">
                 {% csrf_token %}
@@ -68,6 +68,52 @@
             <form method="post" action="{% url 'logout_all' %}" data-confirm="Odhlásit se na všech zařízeních včetně tohoto?">
                 {% csrf_token %}
                 <button type="submit" class="text-xs text-rose-700 dark:text-rose-300 underline">Odhlásit ze všech zařízení</button>
+            </form>
+        </details>
+
+        <details class="drawer-profile shift-prefs" name="profile-settings">
+            <summary>Preference směn</summary>
+            <form method="post" action="{% url 'update_shift_preferences' %}" id="shiftPreferences">
+                {% csrf_token %}
+                <p>U každého dne můžete vybrat více směn. Prázdný řádek znamená, že nemáte preferenci.</p>
+                <table class="prefs-week" aria-label="Směny podle dne">
+                    <thead>
+                        <tr>
+                            <th scope="col">Den</th>
+                            {% for value, label in shift_preferences.periods %}<th scope="col">{{ label }}</th>{% endfor %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for day, choices in shift_preferences.weekly_rows %}
+                            <tr>
+                                <th scope="row">{{ day }}</th>
+                                {% for choice in choices %}
+                                    <td>
+                                        <label>
+                                            {{ choice.tag }}
+                                            <span class="sr-only">{{ choice.choice_label }}</span>
+                                        </label>
+                                    </td>
+                                {% endfor %}
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                <p>Ranní od 5:00, odpolední od 12:00 a noční od 20:00. Počítá se den začátku směny.</p>
+                {% for field in shift_preferences %}
+                    {% if field.name != 'slots' %}
+                        <fieldset>
+                            <legend>{{ field.label }}</legend>
+                            <div class="prefs-{{ field.name }}">
+                                {% for choice in field %}
+                                    <label>{{ choice.tag }}<span>{{ choice.choice_label }}</span></label>
+                                {% endfor %}
+                            </div>
+                        </fieldset>
+                    {% endif %}
+                {% endfor %}
+                <p>Můžete přijmout i jiné směny. Kolega uvidí jen shodné preference. Všechny volby zrušíte uložením prázdného výběru.</p>
+                <button type="submit" class="px-3 py-2 rounded bg-indigo-600 text-white text-xs">Uložit preference</button>
             </form>
         </details>
 

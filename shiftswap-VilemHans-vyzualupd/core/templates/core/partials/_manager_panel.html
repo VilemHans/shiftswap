@@ -374,7 +374,7 @@
                     <span class="manager-shift-status {% if shift.status == 'offered' and shift.start_time > server_now %}is-offered{% endif %}">
                         {% if shift.start_time <= server_now %}Probíhá{% elif shift.status == 'offered' %}Na burze{% else %}Naplánovaná{% endif %}
                     </span>
-                    <form method="post" action="{% url 'delete_shift' shift.id %}?{{ manager_shifts_query_prefix }}manager_shifts_page={{ company_shifts.number }}" class="manager-shift-delete-form" data-confirm="Opravdu chcete tuto směnu odstranit?">
+                    <form method="post" action="{% url 'delete_shift' shift.id %}?{{ manager_shifts_query_prefix }}manager_shifts_page={{ company_shifts.number }}" class="manager-shift-delete-form" data-confirm="Smazat směnu {{ shift.time_range }} ({{ shift.user|company_login_name }})?" data-confirm-label="Smazat směnu">
                         {% csrf_token %}
                         <button type="submit">Smazat</button>
                     </form>

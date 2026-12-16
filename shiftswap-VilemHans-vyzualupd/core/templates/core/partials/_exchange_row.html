@@ -19,7 +19,8 @@
     <div class="exchange-actions">
         {% if req.progress.my_turn %}
             <form method="post" action="{% url 'approve_request' req.pk %}"
-                  data-confirm="{% if req.progress.waiting_for_manager %}Schválit výměnu jako manažer?{% elif approval_required %}Potvrdit a předat manažerovi ke schválení?{% elif req.direct_offer %}Převzít směnu {{ req.shift.time_range }}?{% elif req.offered_shift %}Vyměnit směny s kolegou {{ req.accepted_by|company_login_name }}?{% else %}Předat směnu kolegovi {{ req.accepted_by|company_login_name }}?{% endif %}">
+                  data-confirm-label="{% if req.progress.waiting_for_manager %}Schválit{% elif approval_required %}Předat ke schválení{% elif req.direct_offer %}Přijmout směnu{% else %}Potvrdit{% endif %}"
+                  data-confirm="{% if req.progress.waiting_for_manager %}Schválit výměnu směny {{ req.shift.time_range }} jako manažer?{% elif approval_required %}Potvrdit směnu {{ req.shift.time_range }} a předat manažerovi ke schválení?{% elif req.direct_offer %}Převzít směnu {{ req.shift.time_range }}?{% elif req.offered_shift %}Vyměnit směnu {{ req.shift.time_range }} s kolegou {{ req.accepted_by|company_login_name }}?{% else %}Předat směnu {{ req.shift.time_range }} kolegovi {{ req.accepted_by|company_login_name }}?{% endif %}{% if req.offered_shift %} Protisměna – {{ req.offered_shift.time_range }}{% endif %}">
                 {% csrf_token %}
                 <button class="exchange-approve">{% if req.progress.waiting_for_manager %}Schválit{% elif req.direct_offer %}Přijmout{% elif approval_required %}Potvrdit{% elif req.offered_shift %}Vyměnit{% else %}Předat směnu{% endif %}</button>
             </form>

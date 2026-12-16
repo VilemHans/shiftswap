@@ -13,7 +13,7 @@ the server with debug mode explicitly enabled. In PowerShell:
 $env:DJANGO_DEBUG = 'True'
 $env:DJANGO_SECRET_KEY = 'local-development-only'
 python manage.py migrate
-python manage.py runserver
+python manage.py runlocal
 ```
 
 The fallback secret is intended only for local development. Do not use it for a
@@ -130,15 +130,21 @@ Managers can save weekly shift templates and generate matching shifts for up to
 from the shifts panel.
 
 To create an in-app and email reminder during the 24 hours before a shift,
-schedule this command to run hourly with the same environment and database as
+schedule this command to run every five minutes with the same environment and database as
 the application:
 
 ```powershell
 python manage.py send_shift_reminders
 ```
 
-The command records each reminder on the shift so repeated runs do not send it
-again. Configure SMTP as described in `EMAIL_CONFIGURATION.md` for email
+The command also checks pending exchanges. During the final two hours before
+either shift starts, the person who needs to decide receives one reminder per
+stage. For manager review, each active manager is notified once. The local
+development command `runlocal` checks pending exchanges once a minute while the
+server runs. Regular shift reminders still use `send_shift_reminders`.
+
+Notification settings in the bell menu control categories and email delivery
+for the signed-in user. Security messages are always enabled. Configure SMTP as described in `EMAIL_CONFIGURATION.md` for email
 delivery. The demo-data script only runs with `DJANGO_DEBUG=True` and without
 `DATABASE_URL`.
 
@@ -149,6 +155,19 @@ starting within 24 hours. An exchange expires when either shift starts.
 The server enforces this even if the reminders command is not scheduled.
 That command also marks expired requests as cancelled and returns expired
 offers to assigned status without changing who works the shift.
+
+A direct offer can go to multiple eligible colleagues. The picker ranks them
+by the number of matching voluntary preferences, then by planned hours
+in the affected weeks. The picker shows only the matching reasons for
+recommended colleagues. Preferences never affect eligibility. Weekday
+and shift type count together only for an explicitly selected pair. Legacy
+selections expand to all combinations of selected days and types, using
+all days or types for an unspecified category. Both use the local start time (morning 05–12, afternoon 12–20,
+night 20–05). Duration uses elapsed hours. All direct handovers count as
+extra shifts and those starting within 24 hours also count as urgent.
+With no matches the original hours ranking applies.
+The first valid acceptance closes
+the other invitations, including when a manager must approve the handover.
 
 While the dashboard is visible it checks for notifications every 15 seconds.
 These are in-app notifications. Closing the app stops updates.

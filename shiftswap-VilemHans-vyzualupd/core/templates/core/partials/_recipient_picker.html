@@ -1,6 +1,6 @@
 {% if shift.recipients %}
 <form method="post" class="recipient-picker" action="{% url 'offer_shift' shift.id %}"
-      data-confirm="Nabídnout směnu {{ shift.time_range }} vybranému kolegovi?" data-shift-time="{{ shift.time_range }}">
+      data-confirm="Nabídnout směnu {{ shift.time_range }} vybranému kolegovi?" data-shift-time="{{ shift.time_range }}" data-confirm-label="Nabídnout">
     {% csrf_token %}
     <input type="hidden" name="direct_offer" value="1">
     <fieldset>
@@ -16,8 +16,18 @@
                     </div>
                 {% else %}
                     <label class="recipient-option">
-                        <input type="radio" name="target_user" value="{{ person.pk }}" required>
+                        <input type="checkbox" name="target_user" value="{{ person.pk }}">
                         <span>{{ person.name }}</span>
+                        {% if person.recommended %}
+                            <small class="recipient-tip">Doporučeno</small>
+                            <small class="recipient-why">
+                                {% if person.matches %}Vyhovuje podle preferencí – {{ person.matches|join:" · " }}{% endif %}
+                                {% if shift.hours_decide %}
+                                    {% if person.matches %}<br>{% endif %}
+                                    {% if shift.recommendation_count > 1 %}Shodně nejméně{% else %}Nejméně{% endif %} plánovaných hodin mezi {% if person.matches %}kolegy se stejnou mírou shody{% else %}dostupnými kolegy{% endif %} za období {{ shift.ranking_start|date:"j. n." }} – {{ shift.ranking_end|date:"j. n." }}
+                                {% endif %}
+                            </small>
+                        {% endif %}
                     </label>
                 {% endif %}
             {% endfor %}
@@ -25,6 +35,10 @@
         </div>
     </fieldset>
     {% if shift.available_count %}
+        {% if shift.available_count > 1 %}
+            <p class="recipient-hint">{% if not shift.recommendation_count %}Všichni dostupní kolegové mají stejný počet naplánovaných hodin. {% endif %}Můžete vybrat víc lidí. První přijetí uzavře ostatní nabídky.</p>
+        {% endif %}
+        <span class="recipient-selection" aria-live="polite"></span>
         <button type="submit" class="border">Nabídnout přímo</button>
     {% else %}
         <p>Směnu teď nemá kdo převzít.</p>

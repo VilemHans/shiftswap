@@ -5,10 +5,12 @@ from datetime import timedelta, timezone
 from enum import Enum
 
 from django.db.models import Q
+from django.utils.timezone import localtime, now
 
 from .access import company_shifts
-from .forms import get_week_start, has_shift_length_violation
-from .models import Profile, get_company_login_name
+from .exchange import URGENT_WINDOW
+from .forms import get_week_start, has_shift_length_violation, weekly_preferences
+from .models import Profile, ShiftTemplate, get_company_login_name
 
 
 class Conflict(Enum):
@@ -72,6 +74,15 @@ class Availability:
         for person_id, pk, start, end in schedule:
             self.schedules[person_id].append((pk, start, end))
 
+    def planned_hours(self, user, shift):
+        # A Sunday night shift may affect two different work weeks.
+        return sum(
+            _hours(max(a, week), min(b, week + timedelta(days=7)))
+            for week in _weeks(shift)
+            for _, a, b in self.schedules[user.pk]
+            if a < week + timedelta(days=7) and b > week
+        )
+
     def conflict(self, user, shift, offered_shift=None):
         start, end = shift.start_time, shift.end_time
         if has_shift_length_violation(start, end):
@@ -110,6 +121,28 @@ class Recipient:
     pk: int
     name: str
     reason: str
+    recommended: bool = False
+    matches: tuple[str, ...] = ()
+
+
+def _preference_options(shift, urgent_until):
+    start = localtime(shift.start_time)
+    if 5 <= start.hour < 12:
+        period, label = 'morning', 'Ranní směna'
+    elif 12 <= start.hour < 20:
+        period, label = 'afternoon', 'Odpolední směna'
+    else:
+        period, label = 'night', 'Noční směna'
+    # Count both day and period only when the exact combination was selected.
+    slot = f'{start.weekday()}-{period}'
+    yield 'slots', slot, label
+    yield 'slots', slot, ShiftTemplate.WEEKDAY_CHOICES[start.weekday()][1]
+    hours = _hours(shift.start_time, shift.end_time)
+    if hours.is_integer():
+        yield 'lengths', str(int(hours)), f'{int(hours)} h'
+    if shift.start_time <= urgent_until:
+        yield 'offers', 'urgent', 'Urgentní záskok'
+    yield 'offers', 'extra', 'Zájem o směny navíc'
 
 
 def prepare_recipients(company, colleagues, shifts):
@@ -117,16 +150,40 @@ def prepare_recipients(company, colleagues, shifts):
         return
     checks = Availability(company, colleagues, shifts)
     labels = {u.pk: u.get_full_name() or get_company_login_name(u) for u in colleagues}
+    preferences = {u.pk: weekly_preferences(u.profile.shift_preferences) for u in colleagues}
     counts = Counter(name.casefold() for name in labels.values())
     for person in colleagues:
         if counts[labels[person.pk].casefold()] > 1:
             labels[person.pk] += f" ({get_company_login_name(person)})"
 
+    urgent_until = now() + URGENT_WINDOW
     for shift in shifts:
+        options = list(_preference_options(shift, urgent_until))
         available, unavailable = [], []
         for person in colleagues:
             conflict = checks.conflict(person, shift)
-            group = unavailable if conflict else available
-            group.append(Recipient(person.pk, labels[person.pk], conflict.label if conflict else ''))
-        shift.recipients = available + unavailable
+            if conflict:
+                unavailable.append(Recipient(person.pk, labels[person.pk], conflict.label))
+            else:
+                matches = tuple(
+                    label for field, value, label in options if value in preferences[person.pk].get(field, ())
+                )
+                rank = (-len(matches), checks.planned_hours(person, shift))
+                available.append((rank, person.pk, matches))
+
+        # Stable sort preserves alphabetical order within tied groups.
+        available.sort(key=lambda row: row[0])
+        best = available[0][0] if available else None
+        # A match is useful even for a single recipient. Hours alone only
+        # distinguish people if at least one peer has more hours booked.
+        shift.hours_decide = any(rank[0] == best[0] and rank[1] > best[1] for rank, _, _ in available)
+        if shift.hours_decide:
+            weeks = list(_weeks(shift))
+            shift.ranking_start = weeks[0]
+            shift.ranking_end = weeks[-1] + timedelta(days=6)
+        shift.recipients = [
+            Recipient(pk, labels[pk], '', rank == best and (bool(matches) or shift.hours_decide), matches)
+            for rank, pk, matches in available
+        ] + unavailable
+        shift.recommendation_count = sum(person.recommended for person in shift.recipients)
         shift.available_count = len(available)

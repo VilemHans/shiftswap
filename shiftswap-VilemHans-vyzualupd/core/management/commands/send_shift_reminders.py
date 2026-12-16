@@ -1,22 +1,18 @@
-import logging
 from datetime import timedelta
 
-from django.conf import settings
-from django.core.mail import send_mail
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
 from core.exchange import close_expired_offers
-from core.models import Notification, Shift
-
-
-logger = logging.getLogger(__name__)
+from core.models import Shift
+from core.notifications import deliver
+from core.reminders import remind_pending
 
 
 class Command(BaseCommand):
-    help = 'Create in-app reminders for assigned shifts starting within 24 hours.'
+    help = 'Remind about assigned shifts within 24 hours and pending exchanges within 2 hours.'
 
     def handle(self, *args, **options):
         now = timezone.now()
@@ -36,7 +32,7 @@ class Command(BaseCommand):
         for shift_id in list(upcoming_ids):
             with transaction.atomic():
                 shift = upcoming.select_for_update(of=('self',)).select_related(
-                    'user', 'company',
+                    'user__profile', 'company',
                 ).filter(pk=shift_id).first()
                 if not shift or shift.start_time <= now or shift.start_time > now + timedelta(hours=24):
                     continue
@@ -49,30 +45,8 @@ class Command(BaseCommand):
                     continue
 
                 message = f"Připomínáme vaši směnu {shift.time_range} v provozovně {shift.company.name}."
-                Notification.objects.create(
-                    user=shift.user,
-                    title='Připomínka nadcházející směny',
-                    message=message,
-                    shift=shift,
-                )
-                if shift.user.email:
-                    user_id = shift.user_id
-                    email = shift.user.email
-                    subject = 'Připomínka nadcházející směny'
+                if deliver(shift.user, 'Připomínka nadcházející směny', message, shift=shift, category='reminder'):
+                    sent += 1
 
-                    def send_reminder_email():
-                        try:
-                            send_mail(
-                                subject,
-                                message,
-                                settings.DEFAULT_FROM_EMAIL,
-                                [email],
-                                fail_silently=False,
-                            )
-                        except Exception:
-                            logger.exception('Could not send shift reminder to user %s', user_id)
-
-                    transaction.on_commit(send_reminder_email)
-                sent += 1
-
+        sent += remind_pending()
         self.stdout.write(self.style.SUCCESS(f'Vytvořeno připomínek: {sent}'))

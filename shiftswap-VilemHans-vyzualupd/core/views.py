@@ -5,6 +5,7 @@ from django.contrib.auth import logout, update_session_auth_hash
 from django.contrib.auth.forms import PasswordChangeForm
 from .auth_views import sign_in
 from . import notifications as inbox
+from .notifications import deliver as _notify
 from .availability import Availability, prepare_recipients
 from .exchange import (
     URGENT_WINDOW, active_condition, active_requests, exchange_version, progress_for, team_condition,
@@ -19,7 +20,7 @@ from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core.paginator import Paginator
 from django.db import IntegrityError, connection, transaction
 from django.db.models import F, Q
-from django.http import FileResponse, HttpResponse, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.urls import reverse
 from django.utils.encoding import force_str
 from django.utils import timezone
@@ -40,6 +41,8 @@ import logging
 from datetime import datetime, timedelta, timezone as datetime_timezone
 from .forms import (
     EmployeeInvitationForm,
+    ShiftPreferencesForm,
+    weekly_preferences,
     CompanyRegistrationForm,
     ShiftCreateForm,
     ShiftTemplateForm,
@@ -168,31 +171,6 @@ def _log_shift_action(shift, action, performed_by, from_user=None, to_user=None)
     )
 
 
-def _notify(user, title, message, *, exchange=None, shift=None):
-    if not user or not is_member(user):
-        return
-    # Include the time in the inbox so similar messages can be distinguished
-    # even after a shift is removed. Keep the existing email content.
-    slot = shift or (exchange.shift if exchange else None)
-    inbox_message = message
-    if slot and slot.time_range not in message:
-        inbox_message = f"{message} {slot.time_range}"
-    Notification.objects.create(
-        user=user, title=title, message=inbox_message, shift_request=exchange, shift=shift,
-    )
-    if user.email:
-        email = user.email
-        user_id = user.pk
-
-        def send_notification_email():
-            try:
-                send_mail(title, message, settings.DEFAULT_FROM_EMAIL, [email], fail_silently=False)
-            except (SMTPException, OSError):
-                logger.exception("Could not email notification to user %s", user_id)
-
-        transaction.on_commit(send_notification_email)
-
-
 def _user_has_position(user, shift):
     if not shift.position:
         return True
@@ -203,6 +181,16 @@ def _user_has_position(user, shift):
 def _shift_request_error(user, shift, offered_shift=None):
     # Recheck at submit time. The schedule can change while the picker is open.
     return Availability(shift.company, [user], [shift]).error(user, shift, offered_shift)
+
+
+def _close_other_invitations(winner):
+    siblings = company_requests(winner.shift.company).filter(
+        shift_id=winner.shift_id, direct_offer=True, status='pending',
+    ).exclude(pk=winner.pk).select_for_update(of=('self',)).select_related('accepted_by__profile', 'shift')
+    for sibling in siblings:
+        sibling.status = 'cancelled'
+        sibling.save(update_fields=['status'])
+        _notify(sibling.accepted_by, "Nabídka uzavřena", "Směnu už přijal jiný kolega.", exchange=sibling)
 
 
 def _finalize_shift_request(shift_request, shift, performed_by):
@@ -266,6 +254,8 @@ def _finalize_shift_request(shift_request, shift, performed_by):
         shift_request.manager_approved_at = timezone.now()
         request_update_fields.extend(['manager_approved', 'manager_approved_at'])
     shift_request.save(update_fields=request_update_fields)
+    if shift_request.direct_offer:
+        _close_other_invitations(shift_request)
     _notify(shift_request.accepted_by, "Směna schválena", "Vaše žádost o směnu byla schválena.", exchange=shift_request)
     _notify(shift_request.offered_by, "Směna schválena", "Výměna směny byla schválena.", exchange=shift_request)
     _log_shift_action(
@@ -316,9 +306,10 @@ def dashboard(request):
     if 'notice' in request.GET:
         notice = get_object_or_404(Notification, user=request.user, pk=inbox.notification_id(request.GET['notice']))
     shift_id = notice.shift_id if notice else None
+    own_target = _parse_int(request.GET.get('my_shift')) if not notice else None
     shift_pages = Paginator(user_shifts_all, 10)
     shifts_page = shift_pages.get_page(inbox.page_for(
-        user_shifts_all, shift_id, request.GET.get('shifts_page'), shift_pages.per_page,
+        user_shifts_all, own_target or shift_id, request.GET.get('shifts_page'), shift_pages.per_page,
     ))
     participant = Q(offered_by=request.user) | Q(accepted_by=request.user)
     related = ('shift__position', 'offered_shift', 'offered_by__profile', 'accepted_by__profile')
@@ -330,9 +321,10 @@ def dashboard(request):
     incoming_direct_offers = [
         r for r in personal if r.direct_offer and r.accepted_by_id == request.user.pk and not r.recipient_approved
     ]
-    pending_direct_offers_by_shift = {
-        r.shift_id: r for r in personal if r.direct_offer and r.offered_by_id == request.user.pk
-    }
+    offers_by_shift = {}
+    for req in personal:
+        if req.direct_offer and req.offered_by_id == request.user.pk:
+            offers_by_shift.setdefault(req.shift_id, []).append(req)
     # Keep every open exchange visible even after many completed requests.
     past = company_requests(request.company, history=True).filter(participant).exclude(
         active_condition(now)
@@ -349,13 +341,11 @@ def dashboard(request):
         if (r.offered_by_id if r.direct_offer else r.accepted_by_id) == request.user.pk
     ]
     for shift in user_shifts_all:
-        shift.pending_direct_offer = pending_direct_offers_by_shift.get(shift.id)
-    for shift in shifts_page:
+        shift.pending_direct_offers = offers_by_shift.get(shift.id, [])
         shift.started = shift.start_time <= now
-        shift.pending_direct_offer = pending_direct_offers_by_shift.get(shift.id)
     exchange_shifts = [
         shift for shift in user_shifts_all
-        if shift.start_time > now and shift.status == 'assigned' and not shift.pending_direct_offer
+        if shift.start_time > now and shift.status == 'assigned' and not shift.pending_direct_offers
     ]
 
     market_shifts_qs = _market_shifts(request.user, now)
@@ -412,7 +402,7 @@ def dashboard(request):
     ).exclude(id=request.user.id).select_related('profile').order_by('first_name', 'last_name', 'profile__login_name')
     prepare_recipients(request.company, colleagues, [
         shift for shift in shifts_page
-        if not shift.started and shift.status == 'assigned' and not shift.pending_direct_offer
+        if not shift.started and shift.status == 'assigned' and not shift.pending_direct_offers
     ])
     manager_company = user_profile.company if is_manager else None
     if is_manager:
@@ -438,7 +428,9 @@ def dashboard(request):
     weekly_hours = get_weekly_hours(request.user, week_start)
     monthly_hours = get_hours_in_period(request.user, month_start, next_month)
     notice_target = inbox.destination(notice, personal, company_pending_requests, history, shifts_page, market_page)
-    if notice and not notice_target:
+    if own_target and any(shift.pk == own_target for shift in shifts_page):
+        notice_target = f'upcoming-{own_target}'
+    if (notice or own_target) and not notice_target:
         messages.info(request, "Směna nebo žádost už není dostupná v aktuálním přehledu.")
     notifications = Notification.objects.filter(user=request.user)
     raw_manager_date_from = (request.GET.get('manager_date_from') or '').strip()
@@ -518,6 +510,9 @@ def dashboard(request):
         'incoming_direct_offers': incoming_direct_offers,
         'my_sent_requests': my_sent_requests,
         'user_profile': user_profile,
+        'shift_preferences': ShiftPreferencesForm(
+            initial=weekly_preferences(user_profile.shift_preferences), prefix='prefs',
+        ),
         'is_manager': is_manager,
         'company_employees': company_employees,
         'colleagues': colleagues,
@@ -530,6 +525,7 @@ def dashboard(request):
         'logs_query_prefix': _pagination_query_prefix(request.GET, 'logs_page'),
         'positions': positions,
         'notice_target': notice_target,
+        'notice_options': inbox.OPTIONS.items(),
         'latest_notice': notifications.order_by('-pk').values_list('pk', flat=True).first() or 0,
         'notifications_unread_count': notifications.filter(is_read=False).count(),
         'weekly_hours': round(weekly_hours, 1),
@@ -560,6 +556,7 @@ def _pagination_query_prefix(query_dict, param_name):
     params = query_dict.copy()
     params.pop(param_name, None)
     params.pop("notice", None)
+    params.pop("my_shift", None)
     encoded = params.urlencode()
     return f"{encoded}&" if encoded else ""
 
@@ -612,11 +609,11 @@ def calendar_events(request):
     if start_dt and end_dt:
         market_shifts_qs = market_shifts_qs.filter(start_time__lt=end_dt, end_time__gt=start_dt)
 
-    user_requested_shift_ids = set(
-        active_requests(company_requests(request.company), now).filter(
-            accepted_by=request.user,
-        ).values_list('shift_id', flat=True)
-    )
+    pending = active_requests(company_requests(request.company), now).filter(
+        Q(accepted_by=request.user) | Q(offered_by=request.user, direct_offer=True)
+    ).values_list('shift_id', 'accepted_by_id')
+    user_requested_shift_ids = {pk for pk, recipient in pending if recipient == request.user.pk}
+    direct_offer_ids = {pk for pk, recipient in pending if recipient != request.user.pk}
 
     market_shifts = []
     market_validation_context = None
@@ -657,7 +654,8 @@ def calendar_events(request):
                 'isManagerEditable': manager_calendar,
                 'note': shift.note or 'Bez poznámky',
                 'position': shift.position.name if shift.position else '',
-                'canOffer': shift.status == 'assigned' and not is_past,
+                'canOffer': shift.status == 'assigned' and not is_past and shift.pk not in direct_offer_ids,
+                'directPending': not manager_calendar and shift.pk in direct_offer_ids,
                 'canCancelOffer': shift.status == 'offered' and not is_past,
                 'dateStr': date_str,
             }
@@ -765,34 +763,36 @@ def offer_shift(request, shift_id):
             messages.error(request, "Tato směna již má čekající žádost.")
             return redirect('dashboard')
         urgent = shift.start_time <= timezone.now() + URGENT_WINDOW
-        target_user_id = request.POST.get('target_user')
         if 'target_user' in request.POST or 'direct_offer' in request.POST:
-            if not target_user_id:
+            ids = {_parse_int(value) for value in request.POST.getlist('target_user')}
+            if not ids or None in ids:
                 messages.error(request, "Vyberte kolegu pro přímou nabídku.")
                 return redirect('dashboard')
-            target = get_object_or_404(User, id=_parse_int(target_user_id), profile__company=request.company)
-            if target == request.user or not _user_belongs_to_company(target, request.company):
-                messages.error(request, "Směnu lze nabídnout pouze kolegovi ze stejné provozovny.")
+            targets = list(User.objects.filter(pk__in=ids, profile__company=request.company)
+                           .select_related('profile').order_by('pk'))
+            if len(targets) != len(ids):
+                raise Http404
+            if request.user.pk in ids or not all(is_member(user) for user in targets):
+                messages.error(request, "Vyberte pouze aktivní kolegy ze stejné provozovny.")
                 return redirect('dashboard')
-            conflict = Availability(request.company, [target], [shift]).conflict(target, shift)
-            if conflict:
-                messages.error(request, f"Kolega nemůže směnu převzít. {conflict.label}.")
+            checks = Availability(request.company, targets, [shift])
+            for target in targets:
+                conflict = checks.conflict(target, shift)
+                if conflict:
+                    messages.error(request, f"Nabídka nebyla odeslána. {get_company_login_name(target)} – {conflict.label}.")
+                    return redirect('dashboard')
+            now = timezone.now()
+            if shift.start_time <= now:
+                messages.error(request, "Směna už začala.")
                 return redirect('dashboard')
-            try:
-                shift_request = ShiftRequest.objects.create(
-                    shift=shift,
-                    offered_by=request.user,
-                    accepted_by=target,
-                    status='pending',
-                    direct_offer=True,
-                    owner_approved=True,
-                    owner_approved_at=timezone.now(),
+            sender = request.user.get_full_name() or get_company_login_name(request.user)
+            for target in targets:
+                offer = ShiftRequest.objects.create(
+                    shift=shift, offered_by=request.user, accepted_by=target,
+                    direct_offer=True, owner_approved=True, owner_approved_at=now,
                 )
-            except IntegrityError:
-                messages.info(request, "Přímá žádost pro tohoto kolegu již existuje.")
-                return redirect('dashboard')
-            _notify(target, "Přímá nabídka směny", f"{request.user.get_full_name() or get_company_login_name(request.user)} vám nabízí směnu {shift.time_range}.", exchange=shift_request)
-            messages.success(request, "Směna byla nabídnuta konkrétnímu kolegovi.")
+                _notify(target, "Přímá nabídka směny", f"{sender} vám nabízí směnu {shift.time_range}.", exchange=offer)
+            messages.success(request, f"Přímá nabídka odeslána. Počet oslovených kolegů: {len(targets)}.")
             return redirect('dashboard')
         shift.status = 'offered'
         shift.save()
@@ -800,7 +800,8 @@ def offer_shift(request, shift_id):
         company_employees = User.objects.filter(profile__company=shift.company, profile__is_active=True, is_active=True).exclude(id=request.user.id)
         title = "Urgentní záskok" if urgent else "Nová směna na burze"
         for employee in company_employees.select_related('profile'):
-            _notify(employee, title, f"Kolega nabízí směnu {shift.time_range}.", shift=shift)
+            _notify(employee, title, f"Kolega nabízí směnu {shift.time_range}.", shift=shift,
+                    category='urgent' if urgent else 'market')
     messages.success(request, "Směna byla nabídnuta na burzu k výměně.")
     return redirect('dashboard')
 
@@ -829,21 +830,25 @@ def cancel_offer(request, shift_id):
 def cancel_direct_offer(request, request_id):
     with transaction.atomic():
         _acquire_sqlite_write_lock()
-        shift_request = get_object_or_404(
-            company_requests(request.company).select_for_update(of=('self',)).select_related('accepted_by'),
-            id=request_id,
-            offered_by=request.user,
-            direct_offer=True,
-            status='pending',
+        pending = company_requests(request.company).filter(
+            offered_by=request.user, direct_offer=True, status='pending',
         )
-        shift_request.status = 'cancelled'
-        shift_request.save(update_fields=['status'])
-        _notify(
-            shift_request.accepted_by,
-            "Přímá nabídka stažena",
-            f"{request.user.get_full_name() or get_company_login_name(request.user)} stáhl přímou nabídku směny.",
-            exchange=shift_request,
-        )
+        anchor = get_object_or_404(pending, pk=request_id)
+        get_object_or_404(company_shifts(request.company).select_for_update(), pk=anchor.shift_id, user=request.user)
+        group = pending.filter(shift_id=anchor.shift_id)
+        if request.POST.get('all') != '1':
+            group = group.filter(pk=request_id)
+        offers = list(group.select_for_update(of=('self',)).select_related('accepted_by', 'shift'))
+        if not any(r.pk == request_id for r in offers):
+            raise Http404
+        for offer in offers:
+            offer.status = 'cancelled'
+            offer.save(update_fields=['status'])
+            _notify(
+                offer.accepted_by, "Přímá nabídka stažena",
+                f"{request.user.get_full_name() or get_company_login_name(request.user)} stáhl přímou nabídku směny.",
+                exchange=offer,
+            )
     messages.info(request, "Přímá nabídka směny byla stažena.")
     return redirect('dashboard')
 
@@ -940,15 +945,22 @@ def cancel_request(request, shift_id):
 def approve_request(request, request_id):
     with transaction.atomic():
         _acquire_sqlite_write_lock()
+        # Lock the shared shift before individual offers to serialize acceptances.
+        scoped = company_requests(request.company)
+        ref = get_object_or_404(scoped.only('shift_id', 'offered_by_id', 'accepted_by_id'), pk=request_id)
+        is_manager = _is_manager(request.user)
+        if request.user.pk not in (ref.offered_by_id, ref.accepted_by_id) and not is_manager:
+            raise Http404
+        shift = get_object_or_404(company_shifts(request.company).select_for_update(), id=ref.shift_id)
         shift_request = get_object_or_404(
-            company_requests(request.company).select_for_update(of=('self',)).select_related('shift', 'offered_by', 'accepted_by', 'offered_shift'),
-            id=request_id,
-            status='pending',
+            scoped.select_for_update(of=('self',)).select_related('shift', 'offered_by', 'accepted_by', 'offered_shift'),
+            id=request_id, shift=shift,
         )
+        if shift_request.status != 'pending':
+            messages.info(request, "Tato výměna už byla vyřízena.")
+            return redirect('dashboard')
         is_owner = shift_request.offered_by == request.user
         is_recipient = shift_request.accepted_by == request.user
-        is_manager = _is_manager_for_company(request.user, shift_request.shift.company)
-        shift = get_object_or_404(company_shifts(request.company).select_for_update(), id=shift_request.shift_id)
         company = shift.company
         if shift.start_time <= timezone.now() or shift_request.exchange_deadline <= timezone.now():
             messages.error(request, "Směna nebo protisměna už začala. Výměna vypršela.")
@@ -973,6 +985,7 @@ def approve_request(request, request_id):
                 shift_request.recipient_approved = True
                 shift_request.save(update_fields=['recipient_approved'])
                 if company.manager_approval_required:
+                    _close_other_invitations(shift_request)
                     manager = User.objects.filter(
                         profile__role='manager',
                         profile__is_active=True,
@@ -1394,6 +1407,20 @@ def delete_shift(request, shift_id):
         shift.delete()
     messages.success(request, "Směna byla smazána.")
     return _redirect_to_manager_panel(request)
+
+
+@company_required
+@require_POST
+def update_shift_preferences(request):
+    form = ShiftPreferencesForm(request.POST, prefix='prefs')
+    if form.is_valid():
+        profile = request.user.profile
+        profile.shift_preferences = form.cleaned_data
+        profile.save(update_fields=['shift_preferences'])
+        messages.success(request, 'Preference směn byly uloženy.' if form.cleaned_data else 'Preference směn byly zrušeny.')
+    else:
+        messages.error(request, 'Preference směn se nezměnily. Obnovte stránku a zkuste výběr znovu.')
+    return redirect('dashboard')
 
 
 @company_required

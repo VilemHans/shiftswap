@@ -16,6 +16,9 @@ function exchangeTime() { return Date.now() + exchangeOffset; }
     const readAll = document.getElementById('noticeReadAll');
     const more = document.getElementById('noticeMore');
     const recent = document.getElementById('noticeNew');
+    const settings = document.getElementById('noticeSettings');
+    const preferences = document.getElementById('noticePreferences');
+    let items = [];
     let onlyUnread = false;
     let through = 0;
     let loading = 0;
@@ -23,6 +26,7 @@ function exchangeTime() { return Date.now() + exchangeOffset; }
     const unread = document.getElementById('liveUnread');
     const offers = document.getElementById('liveOffers');
     const initialOffers = Number(offers.textContent);
+    const decisions = document.getElementById('liveDecisions');
     let latest = Number(notices.dataset.latest);
     let busy = false;
     let dismiss;
@@ -66,6 +70,10 @@ function exchangeTime() { return Date.now() + exchangeOffset; }
             (progress || row.lastElementChild).textContent = 'Výměna vypršela';
             if (progress) row.querySelector('.exchange-actions').remove();
         }
+        const pending = document.querySelectorAll('#my-exchanges .exchange-approve').length;
+        decisions.hidden = !pending;
+        decisions.textContent = pending > 99 ? '99+' : pending;
+        decisions.setAttribute('aria-label', 'Čeká na vaši odpověď: ' + pending);
     }
 
     function setCount(value) {
@@ -105,12 +113,10 @@ function exchangeTime() { return Date.now() + exchangeOffset; }
             if (onlyUnread) {
                 await loadHistory();
             } else {
-                for (const row of list.children) {
-                    if (item && row.dataset.id !== String(item.id)) continue;
-                    if (!item && Number(row.dataset.id) > fields.through) continue;
-                    row.classList.remove('unread');
-                    row.querySelector('.notice-read')?.remove();
+                for (const entry of items) {
+                    if (item ? item.id === entry.id : entry.id <= fields.through) entry.is_read = true;
                 }
+                renderGroups();
                 status.textContent = '';
             }
         } catch {
@@ -163,13 +169,89 @@ function exchangeTime() { return Date.now() + exchangeOffset; }
         return row;
     }
 
+    const day = new Intl.DateTimeFormat('cs-CZ', {
+        timeZone: 'Europe/Prague', day: 'numeric', month: 'numeric', year: 'numeric'
+    });
+
+    function renderGroups() {
+        const expanded = new Set([...list.querySelectorAll('details[open]')].map(el => el.dataset.group));
+        const grouped = new Map();
+        const key = item => day.format(new Date(item.created_at)) + ' · ' + item.title;
+        for (const item of items) {
+            const id = key(item);
+            if (!grouped.has(id)) grouped.set(id, []);
+            grouped.get(id).push(item);
+        }
+        const fragment = document.createDocumentFragment();
+        for (const item of items) {
+            const id = key(item);
+            const entries = grouped.get(id);
+            if (entries.length < 3) {
+                fragment.append(noticeRow(item));
+                continue;
+            }
+            if (entries[0] !== item) continue;
+            const container = document.createElement('li');
+            container.className = 'notice-group';
+            const details = document.createElement('details');
+            details.dataset.group = id;
+            details.open = expanded.has(id);
+            const summary = document.createElement('summary');
+            const total = entries.filter(entry => !entry.is_read).length;
+            summary.textContent = item.title + ' (' + entries.length + ')';
+            const info = document.createElement('small');
+            info.textContent = day.format(new Date(item.created_at)) + (total ? ' · Nepřečteno ' + total : ' · Přečteno');
+            summary.append(info);
+            const nested = document.createElement('ul');
+            nested.append(...entries.map(noticeRow));
+            details.append(summary, nested);
+            container.append(details);
+            fragment.append(container);
+        }
+        list.replaceChildren(fragment);
+    }
+
+    settings.onclick = () => {
+        preferences.hidden = !preferences.hidden;
+        settings.setAttribute('aria-expanded', String(!preferences.hidden));
+        settings.textContent = preferences.hidden ? 'Nastavení' : 'Zpět na oznámení';
+        if (preferences.hidden) {
+            preferences.reset();
+            preferences.querySelector('[role=status]').textContent = '';
+            loadHistory();
+        }
+    };
+    preferences.onchange = () => { preferences.querySelector('[role=status]').textContent = ''; };
+    preferences.onsubmit = async event => {
+        event.preventDefault();
+        const feedback = preferences.querySelector('[role=status]');
+        const save = preferences.querySelector('button');
+        const payload = new FormData(preferences);
+        const fields = preferences.querySelector('fieldset');
+        save.disabled = fields.disabled = settings.disabled = true;
+        feedback.textContent = 'Ukládám…';
+        try {
+            await historyRequest(preferences.action, {
+                method: 'POST', body: payload,
+                headers: {'X-CSRFToken': getCsrfToken()}
+            });
+            for (const input of fields.querySelectorAll('input')) input.defaultChecked = input.checked;
+            feedback.textContent = 'Uloženo';
+        } catch {
+            feedback.textContent = 'Nastavení se nepodařilo uložit.';
+        } finally {
+            save.disabled = fields.disabled = settings.disabled = false;
+        }
+    };
+
     async function loadHistory(append = false) {
         const sequence = ++loading;
         const url = new URL(notices.dataset.url, location.origin);
         if (onlyUnread) url.searchParams.set('unread', '1');
-        if (append && list.lastElementChild) {
-            url.searchParams.set('before', list.lastElementChild.dataset.id);
+        if (append && items.length) {
+            url.searchParams.set('before', items.at(-1).id);
         } else {
+            items = [];
             list.replaceChildren();
             list.parentElement.scrollTop = 0;
             through = 0;
@@ -183,7 +265,8 @@ function exchangeTime() { return Date.now() + exchangeOffset; }
             if (!append) through = data.items[0]?.id || 0;
             latest = Math.max(latest, through);
             setCount(data.unread);
-            list.append(...data.items.map(noticeRow));
+            items.push(...data.items);
+            renderGroups();
             more.textContent = 'Načíst starší';
             more.hidden = !data.more;
             status.textContent = list.childElementCount ? '' :
@@ -199,7 +282,8 @@ function exchangeTime() { return Date.now() + exchangeOffset; }
     notices.addEventListener('toggle', event => {
         if (event.newState === 'open') {
             toast.hidden = true;
-            loadHistory();
+            if (!preferences.hidden) settings.click();
+            else loadHistory();
         } else {
             loading++;
         }
@@ -283,6 +367,7 @@ function exchangeTime() { return Date.now() + exchangeOffset; }
         }
     }
 
+    checkDeadlines();
     setInterval(update, 15000);
     document.addEventListener('visibilitychange', update);
     window.addEventListener('pageshow', event => { if (event.persisted) update(); });

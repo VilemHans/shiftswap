@@ -57,6 +57,8 @@ class Profile(models.Model):
     login_name = models.CharField(max_length=150, blank=True, verbose_name="Přihlašovací jméno v rámci firmy")
     role = models.CharField(max_length=10, choices=ROLE_CHOICES, default='employee')
     is_active = models.BooleanField(default=True, verbose_name="Aktivní účet")
+    muted_notifications = models.JSONField(default=list, blank=True)
+    shift_preferences = models.JSONField(default=dict, blank=True, editable=False)
     positions = models.ManyToManyField('Position', blank=True, related_name='employees', verbose_name="Pracovní pozice")
 
     class Meta:
@@ -199,11 +201,19 @@ class Notification(models.Model):
     message = models.TextField()
     shift_request = models.ForeignKey(ShiftRequest, null=True, blank=True, on_delete=models.SET_NULL)
     shift = models.ForeignKey(Shift, null=True, blank=True, on_delete=models.SET_NULL)
+    reminder_stage = models.CharField(max_length=16, blank=True, default='')
     is_read = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user', 'shift_request', 'reminder_stage'],
+                condition=~models.Q(reminder_stage=''),
+                name='one_reminder_per_decision',
+            )
+        ]
 
 
 class ShiftTemplate(models.Model):

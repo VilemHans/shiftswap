@@ -18,6 +18,54 @@ from .models import (
 )
 
 
+SHIFT_PERIODS = (('morning', 'Ranní'), ('afternoon', 'Odpolední'), ('night', 'Noční'))
+
+
+def weekly_preferences(preferences):
+    """Expand legacy independent selections when reading a profile."""
+    days, periods = preferences.get('days'), preferences.get('periods')
+    if not days and not periods:
+        return preferences
+    slots = [
+        f'{day}-{period}'
+        for day in (days or range(7))
+        for period in (periods or dict(SHIFT_PERIODS))
+    ]
+    return {**preferences, 'slots': slots}
+
+
+class ShiftPreferencesForm(forms.Form):
+    periods = SHIFT_PERIODS
+    slots = forms.MultipleChoiceField(
+        label='Směny podle dne', required=False, widget=forms.CheckboxSelectMultiple,
+        choices=[
+            (f'{day}-{period}', f'{name} – {label}')
+            for day, name in ShiftTemplate.WEEKDAY_CHOICES
+            for period, label in SHIFT_PERIODS
+        ],
+    )
+    lengths = forms.MultipleChoiceField(
+        label='Délka směny', required=False, widget=forms.CheckboxSelectMultiple,
+        choices=[(h, f'{h} h') for h in (4, 6, 8, 12)],
+    )
+    offers = forms.MultipleChoiceField(
+        label='Mám zájem i o', required=False, widget=forms.CheckboxSelectMultiple,
+        choices=[('urgent', 'Urgentní záskoky do 24 hodin'), ('extra', 'Směny navíc')],
+    )
+
+    def weekly_rows(self):
+        choices = iter(self['slots'])
+        for _, name in ShiftTemplate.WEEKDAY_CHOICES:
+            yield name, [next(choices) for _ in SHIFT_PERIODS]
+
+    def clean(self):
+        cleaned = super().clean()
+        # A tab open before the update may still submit the old checkboxes.
+        if any(self.add_prefix(key) in self.data for key in ('days', 'periods')):
+            raise ValidationError('Obnovte stránku a vyberte směny v tabulce.')
+        return {key: sorted(set(values)) for key, values in cleaned.items() if values}
+
+
 class EmployeeInvitationForm(PasswordResetForm):
     # The same email address may belong to accounts at multiple companies.
     def __init__(self, employee):
