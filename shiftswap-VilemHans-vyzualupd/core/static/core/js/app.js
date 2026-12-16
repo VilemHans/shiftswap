@@ -49,7 +49,6 @@ function openDrawer() {
     drawerOverlay.classList.remove('opacity-0', 'pointer-events-none');
     drawerOverlay.classList.add('opacity-100');
     drawerSidebar.inert = false;
-    drawerSidebar.classList.remove('-translate-x-full');
     drawerToggleBtn.setAttribute('aria-expanded', 'true');
     document.body.classList.add('overflow-hidden');
     isDrawerOpen = true;
@@ -63,14 +62,23 @@ function closeDrawer() {
 
     drawerOverlay.classList.remove('opacity-100');
     drawerOverlay.classList.add('opacity-0', 'pointer-events-none');
-    drawerSidebar.classList.add('-translate-x-full');
     drawerSidebar.inert = true;
-    drawerSidebar.querySelectorAll('.drawer-profile').forEach(panel => { panel.open = false; });
-    drawerSidebar.scrollTop = 0;
     drawerToggleBtn.focus({preventScroll: true});
     drawerToggleBtn.setAttribute('aria-expanded', 'false');
     document.body.classList.remove('overflow-hidden');
     isDrawerOpen = false;
+
+    // Keep the content still while the panel slides out, including after a long scroll.
+    requestAnimationFrame(() => {
+        const reset = () => {
+            if (!drawerSidebar.inert) return;
+            drawerSidebar.scrollTop = 0;
+            drawerSidebar.querySelectorAll('.drawer-profile[open]').forEach(panel => { panel.open = false; });
+        };
+        const slide = drawerSidebar.getAnimations().find(a => a.transitionProperty === 'transform');
+        if (slide) slide.finished.then(reset, () => {});
+        else reset();
+    });
 }
 
 const viewHashes = {

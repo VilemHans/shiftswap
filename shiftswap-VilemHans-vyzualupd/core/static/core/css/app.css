@@ -327,10 +327,18 @@ header.sticky { background: var(--workspace-bg); }
     .workspace-bar a > div:first-child, #section-manager .manager-collapsible-icon { display: none; }
     .overview-heading h1 { font-size: 1.04rem; }
 }
+#drawerOverlay { transition: opacity 150ms ease-out; }
 #drawerSidebar {
+    transform: translate3d(0, 0, 0);
+    transition: transform 150ms ease-out;
+    overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
     max-width: 90vw;
+}
+#drawerSidebar[inert] { transform: translate3d(-100%, 0, 0); }
+@media (prefers-reduced-motion: reduce) {
+    #drawerSidebar, #drawerOverlay { transition: none; }
 }
 #drawerSidebar > * { flex-shrink: 0; }
 #drawerSidebar > nav { flex-basis: auto; overflow: visible; }
@@ -1227,16 +1235,16 @@ html:not(.dark) .fc .fc-day-today {
 }
 
 /* Drawer list active state */
-.drawer-nav-item {
+#drawerSidebar .drawer-nav-item {
     position: relative;
-    transition: all 0.15s ease;
+    transition: none;
 }
-.drawer-nav-item:hover {
-    background-color: #f1f5f9;
-}
-.dark .drawer-nav-item:hover {
-    background-color: #1e293b;
-    color: #f8fafc;
+@media (hover: hover) {
+    .drawer-nav-item:hover { background-color: #f1f5f9; }
+    .dark .drawer-nav-item:hover {
+        background-color: #1e293b;
+        color: #f8fafc;
+    }
 }
 .drawer-nav-item.active {
     background-color: #f1f5f9;
