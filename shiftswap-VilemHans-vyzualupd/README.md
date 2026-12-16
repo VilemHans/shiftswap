@@ -19,6 +19,25 @@ python manage.py runlocal
 The fallback secret is intended only for local development. Do not use it for a
 public deployment.
 
+## Local regression and concurrency checks
+
+Run these commands from this directory with the project's virtual environment active.
+
+```powershell
+$env:DJANGO_DEBUG = 'True'
+$env:DATABASE_URL = ''
+python manage.py test core
+python check_concurrency.py
+```
+
+The regular suite includes a four-week roster with 50 employees, 1,000 shifts
+and 100 public offers. It checks query counts, calendar visibility, company
+boundaries and elapsed hours. The separate concurrency run uses a temporary
+SQLite file so simultaneous requests use independent connections. It tests
+competing handovers and approvals, then reports timings for 50 signed-in
+sessions with up to five requests in flight. These are local Django client
+measurements and exclude browser rendering and network latency.
+
 ## Production configuration
 
 Before starting the application, set these environment variables:

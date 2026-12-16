@@ -48,6 +48,7 @@ from .forms import (
     ShiftTemplateForm,
     clamp_shift_end_time,
     get_hours_in_period,
+    get_team_hours_in_period,
     get_week_start,
     get_weekly_hours,
     has_shift_length_violation,
@@ -412,21 +413,20 @@ def dashboard(request):
             employee__profile__company=request.company,
             company=user_profile.company,
             is_active=True,
-        ).select_related('employee', 'position')
+        ).select_related('employee__profile', 'position')
         company_pending_requests = list(requests.filter(team_condition(request.user)).select_related(*related))
         for req in company_pending_requests:
             req.progress = progress_for(req, request.user, request.company, is_manager)
         company_pending_requests.sort(key=lambda req: (not req.progress.manager_can_approve, req.exchange_deadline, req.pk))
         swap_logs_qs = ShiftSwapLog.objects.filter(
             company=user_profile.company
-        ).select_related('from_user', 'to_user', 'performed_by')
+        ).select_related('from_user__profile', 'to_user__profile', 'performed_by__profile')
         swap_logs_page = Paginator(swap_logs_qs, 10).get_page(request.GET.get('logs_page'))
 
     week_start = get_week_start(now)
     month_start = timezone.localtime(now).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     next_month = (month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
     weekly_hours = get_weekly_hours(request.user, week_start)
-    monthly_hours = get_hours_in_period(request.user, month_start, next_month)
     notice_target = inbox.destination(notice, personal, company_pending_requests, history, shifts_page, market_page)
     if own_target and any(shift.pk == own_target for shift in shifts_page):
         notice_target = f'upcoming-{own_target}'
@@ -458,13 +458,12 @@ def dashboard(request):
     ))
 
     if is_manager:
-        employee_hours = []
-        for emp in company_employees:
-            hours = get_hours_in_period(emp, month_start, next_month, company=user_profile.company)
-            employee_hours.append((emp, round(hours, 1)))
+        totals = get_team_hours_in_period(request.company, month_start, next_month)
+        monthly_hours = totals.get(request.user.pk, 0)
+        employee_hours = [(emp, round(totals.get(emp.pk, 0), 1)) for emp in company_employees]
         company_shifts_qs = company_shifts(request.company).filter(
             end_time__gte=now,
-        ).select_related('user', 'position').order_by('start_time')
+        ).select_related('user__profile', 'position').order_by('start_time', 'pk')
         if manager_date_from:
             company_shifts_qs = company_shifts_qs.filter(start_time__date__gte=manager_date_from)
         if manager_date_to:
@@ -476,6 +475,7 @@ def dashboard(request):
         company_shifts_page = Paginator(company_shifts_qs, 10).get_page(request.GET.get('manager_shifts_page'))
         company_shifts_total = company_shifts_page.paginator.count
     else:
+        monthly_hours = get_hours_in_period(request.user, month_start, next_month)
         employee_hours = []
         company_shifts_page = Shift.objects.none()
         company_shifts_total = 0
@@ -590,10 +590,16 @@ def calendar_events(request):
     end_dt = _parse_iso_param(request.GET.get('end'))
 
     manager_calendar = _is_manager(request.user) and request.GET.get('all') == '1'
-    user_shifts_qs = company_shifts(request.company).select_related(
-        'user__profile', 'position', 'company',
-    ).order_by('start_time')
+    # Avoid loading the entire company and both JSON preference fields for
+    # each calendar entry. Only the team view needs employee names.
+    user_shifts_qs = company_shifts(request.company).annotate(
+        position_name=F('position__name'),
+    ).order_by('start_time', 'pk')
     if manager_calendar:
+        user_shifts_qs = user_shifts_qs.select_related('user__profile').only(
+            'start_time', 'end_time', 'note', 'status', 'user__username',
+            'user__first_name', 'user__last_name', 'user__profile__login_name',
+        )
         raw_employee_id = request.GET.get('employee')
         if raw_employee_id:
             employee_id = _parse_int(raw_employee_id)
@@ -627,13 +633,12 @@ def calendar_events(request):
         status_label = "Nabídnuto k výměně" if is_offered else "Přiřazená směna"
         start_iso, end_iso, date_str = _format_shift_times(shift)
         is_past = shift.start_time <= now
-        owner_name = shift.user.get_full_name() or get_company_login_name(shift.user)
-        shift_label = shift.note or (shift.position.name if shift.position else "Směna")
-        title = (
-            f"{owner_name}: {shift_label}"
-            if manager_calendar
-            else f"{shift.note if shift.note else 'Moje směna'}"
-        )
+        if manager_calendar:
+            owner_name = shift.user.get_full_name() or get_company_login_name(shift.user)
+            title = f"{owner_name}: {shift.note or shift.position_name or 'Směna'}"
+        else:
+            owner_name = get_company_login_name(request.user)
+            title = shift.note or 'Moje směna'
 
         events.append({
             'id': shift.id,
@@ -648,12 +653,12 @@ def calendar_events(request):
                 'status': 'offered' if is_offered else 'assigned',
                 'statusLabel': status_label,
                 'exchangeDeadline': start_iso,
-                'owner': owner_name if manager_calendar else get_company_login_name(request.user),
+                'owner': owner_name,
                 **({'employeeId': shift.user_id} if manager_calendar else {}),
                 'isOwner': not manager_calendar and shift.user_id == request.user.id,
                 'isManagerEditable': manager_calendar,
                 'note': shift.note or 'Bez poznámky',
-                'position': shift.position.name if shift.position else '',
+                'position': shift.position_name or '',
                 'canOffer': shift.status == 'assigned' and not is_past and shift.pk not in direct_offer_ids,
                 'directPending': not manager_calendar and shift.pk in direct_offer_ids,
                 'canCancelOffer': shift.status == 'offered' and not is_past,

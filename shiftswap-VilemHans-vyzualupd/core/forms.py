@@ -260,19 +260,30 @@ def has_shift_length_violation(start_time, end_time):
     return end_time <= start_time or _elapsed_hours(start_time, end_time) > MAX_SHIFT_HOURS
 
 
+def _hours_by_user(shifts, period_start, period_end):
+    # Read only the interval endpoints. Clip at both boundaries before
+    # converting to elapsed hours, including nights crossing a DST change.
+    intervals = shifts.filter(
+        start_time__lt=period_end, end_time__gt=period_start,
+    ).values_list('user_id', 'start_time', 'end_time')
+    totals = {}
+    for user_id, start, end in intervals.iterator():
+        hours = _elapsed_hours(max(start, period_start), min(end, period_end))
+        totals[user_id] = totals.get(user_id, 0) + hours
+    return totals
+
+
+def get_team_hours_in_period(company, period_start, period_end):
+    return _hours_by_user(company_shifts(company), period_start, period_end)
+
+
 def get_hours_in_period(user, period_start, period_end, exclude_shift_id=None, company=None):
-    qs = _employee_shifts(user).filter(
-        start_time__lt=period_end,
-        end_time__gt=period_start,
-    )
+    qs = _employee_shifts(user)
     if company is not None:
         qs = qs.filter(company=company)
     if exclude_shift_id:
         qs = qs.exclude(id=exclude_shift_id)
-    return sum(
-        _elapsed_hours(max(shift.start_time, period_start), min(shift.end_time, period_end))
-        for shift in qs
-    )
+    return _hours_by_user(qs, period_start, period_end).get(user.pk, 0)
 
 
 def get_weekly_hours(user, week_start, exclude_shift_id=None):
