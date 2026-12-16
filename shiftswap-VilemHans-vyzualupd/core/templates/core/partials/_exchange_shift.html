@@ -1,0 +1,13 @@
+{% load core_tags %}
+<div class="exchange-shift">
+    <strong>{% if req.shift %}{{ req.shift.time_range }}{% else %}{{ req.shift_summary|default:"Smazaná směna" }}{% endif %}</strong>
+    <div>
+        {% if req.direct_offer %}Přímá nabídka{% else %}Burza{% endif %} ·
+        {% if req.offered_by_id == user.pk %}Vy{% else %}{{ req.offered_by|company_login_name }}{% endif %}
+        <span aria-hidden="true"> → </span><span class="sr-only">předání pro</span>
+        {% if req.accepted_by_id == user.pk %}vy{% else %}{{ req.accepted_by|company_login_name }}{% endif %}
+        {% if req.shift.position %} · {{ req.shift.position.name }}{% endif %}
+        {% if req.shift.note %} · {{ req.shift.note }}{% endif %}
+    </div>
+    {% if req.offered_shift %}<div class="exchange-counter">Protisměna · {{ req.offered_shift.time_range }}</div>{% endif %}
+</div>

@@ -1,0 +1,26 @@
+<button type="button" class="notice-bell" id="noticeBell" popovertarget="noticePanel"
+        aria-label="Oznámení, nepřečteno {{ notifications_unread_count }}" title="Oznámení">
+    <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8">
+        <path d="M18 8a6 6 0 1 0-12 0c0 6-2.5 6-2.5 8a1 1 0 0 0 1 1h15a1 1 0 0 0 1-1C20.5 14 18 14 18 8ZM10 21a3 3 0 0 0 4 0"/>
+    </svg>
+    <span id="liveUnread" aria-hidden="true" {% if not notifications_unread_count %}hidden{% endif %}>{% if notifications_unread_count > 99 %}99+{% else %}{{ notifications_unread_count }}{% endif %}</span>
+</button>
+<section popover="auto" id="noticePanel" aria-labelledby="noticeTitle"
+         data-url="{% url 'notification_history' %}" data-read="{% url 'notifications_read' %}" data-latest="{{ latest_notice }}">
+    <div class="notice-heading">
+        <h2 id="noticeTitle">Oznámení</h2>
+        <button type="button" popovertarget="noticePanel" popovertargetaction="hide" aria-label="Zavřít oznámení">×</button>
+    </div>
+    <div class="notice-toolbar">
+        <button type="button" data-filter="all" aria-pressed="true">Vše</button>
+        <button type="button" data-filter="unread" aria-pressed="false">Nepřečtené (<span id="noticeCount">{{ notifications_unread_count }}</span>)</button>
+        <button id="noticeReadAll" type="button" hidden>Označit vše jako přečtené</button>
+    </div>
+    <button id="noticeNew" type="button" hidden>Načíst nová oznámení</button>
+    <div class="notice-scroll">
+        <ul id="noticeList" aria-label="Historie oznámení"></ul>
+        <p id="noticeStatus" role="status"></p>
+        <button id="noticeMore" type="button" hidden>Načíst starší</button>
+    </div>
+</section>

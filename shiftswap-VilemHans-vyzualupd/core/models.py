@@ -175,6 +175,12 @@ class ShiftRequest(models.Model):
             )
         ]
 
+    @property
+    def exchange_deadline(self):
+        if self.offered_shift_id:
+            return min(self.shift.start_time, self.offered_shift.start_time)
+        return self.shift.start_time
+
     def __str__(self):
         shift_label = self.shift if self.shift_id else (self.shift_summary or 'smazaná směna')
         return f"Žádost o výměnu: {shift_label} -> pro {get_company_login_name(self.accepted_by)}"
@@ -191,6 +197,8 @@ class Notification(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')
     title = models.CharField(max_length=150)
     message = models.TextField()
+    shift_request = models.ForeignKey(ShiftRequest, null=True, blank=True, on_delete=models.SET_NULL)
+    shift = models.ForeignKey(Shift, null=True, blank=True, on_delete=models.SET_NULL)
     is_read = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 

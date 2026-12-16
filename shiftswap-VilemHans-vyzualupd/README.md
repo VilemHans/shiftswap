@@ -141,3 +141,16 @@ The command records each reminder on the shift so repeated runs do not send it
 again. Configure SMTP as described in `EMAIL_CONFIGURATION.md` for email
 delivery. The demo-data script only runs with `DJANGO_DEBUG=True` and without
 `DATABASE_URL`.
+
+## Shift exchange and mobile installation
+
+The market prioritizes eligible shifts before pagination and flags shifts
+starting within 24 hours. An exchange expires when either shift starts.
+The server enforces this even if the reminders command is not scheduled.
+That command also marks expired requests as cancelled and returns expired
+offers to assigned status without changing who works the shift.
+
+While the dashboard is visible it checks for notifications every 15 seconds.
+These are in-app notifications. Closing the app stops updates.
+On supported browsers the side menu offers installation or instructions.
+The offline page does not store schedules or queue changes.

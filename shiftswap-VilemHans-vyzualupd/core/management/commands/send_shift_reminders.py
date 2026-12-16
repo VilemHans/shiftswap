@@ -8,6 +8,7 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
+from core.exchange import close_expired_offers
 from core.models import Notification, Shift
 
 
@@ -19,6 +20,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         now = timezone.now()
+        close_expired_offers(now)
         upcoming = Shift.objects.filter(
             company_id=F('user__profile__company_id'),
             user__profile__is_active=True,
@@ -51,6 +53,7 @@ class Command(BaseCommand):
                     user=shift.user,
                     title='Připomínka nadcházející směny',
                     message=message,
+                    shift=shift,
                 )
                 if shift.user.email:
                     user_id = shift.user_id

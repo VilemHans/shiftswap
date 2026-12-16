@@ -1,0 +1,35 @@
+{% if shift.recipients %}
+<form method="post" class="recipient-picker" action="{% url 'offer_shift' shift.id %}"
+      data-confirm="Nabídnout směnu {{ shift.time_range }} vybranému kolegovi?" data-shift-time="{{ shift.time_range }}">
+    {% csrf_token %}
+    <input type="hidden" name="direct_offer" value="1">
+    <fieldset>
+        <legend>Přímá nabídka <span>Dostupní kolegové ({{ shift.available_count }} z {{ shift.recipients|length }})</span></legend>
+        {% if shift.recipients|length > 6 %}
+            <input type="search" class="recipient-search" autocomplete="off" placeholder="Hledat podle jména" aria-label="Hledat kolegu">
+        {% endif %}
+        <div class="recipient-options">
+            {% for person in shift.recipients %}
+                {% if person.reason %}
+                    <div class="recipient-option unavailable">
+                        <span>{{ person.name }}</span><small>{{ person.reason }}</small>
+                    </div>
+                {% else %}
+                    <label class="recipient-option">
+                        <input type="radio" name="target_user" value="{{ person.pk }}" required>
+                        <span>{{ person.name }}</span>
+                    </label>
+                {% endif %}
+            {% endfor %}
+            <p class="recipient-empty" hidden role="status">Tomuto jménu nikdo neodpovídá.</p>
+        </div>
+    </fieldset>
+    {% if shift.available_count %}
+        <button type="submit" class="border">Nabídnout přímo</button>
+    {% else %}
+        <p>Směnu teď nemá kdo převzít.</p>
+    {% endif %}
+</form>
+{% else %}
+    <span class="recipient-empty">V týmu zatím nejsou žádní další aktivní kolegové.</span>
+{% endif %}

@@ -83,7 +83,7 @@ class SessionGuard:
         if (hasattr(request, 'idle_limit') and request.user.is_authenticated
                 and response.status_code < 400 and request.resolver_match
                 and request.headers.get('Sec-Fetch-Site') != 'cross-site'
-                and (request.resolver_match.url_name != 'session_status' or request.method == 'POST')):
+                and (request.resolver_match.url_name not in ('session_status', 'exchange_updates') or request.method == 'POST')):
             request.session['last_activity'] = now
         return response
 

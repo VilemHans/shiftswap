@@ -78,7 +78,7 @@
             </div>
             <div class="bg-white dark:bg-slate-800 p-2 rounded border border-slate-200 dark:border-slate-700">
                 <div class="text-[10px] font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Burza směn</div>
-                <div class="text-sm font-semibold text-amber-600 dark:text-amber-400 mt-0.5">{{ market_total }}</div>
+                <div class="text-sm font-semibold text-amber-600 dark:text-amber-400 mt-0.5" data-offer-count>{{ market_count }}</div>
             </div>
         </div>
     </div>
@@ -86,7 +86,7 @@
     <nav class="flex-1 p-3 overflow-y-auto space-y-1 text-xs">
         <div class="px-2 py-1 text-[10px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Pohledy</div>
 
-        <button type="button" data-drawer-view="all"
+        <button type="button" data-drawer-view="home"
                 class="drawer-nav-item w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700 dark:text-slate-300">
             <div class="flex items-center gap-2.5">
                 <svg class="w-4 h-4 text-slate-500 dark:text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75">
@@ -95,9 +95,9 @@
                     <rect x="14" y="14" width="7" height="7" rx="1"></rect>
                     <rect x="3" y="14" width="7" height="7" rx="1"></rect>
                 </svg>
-                <span>Kompletní přehled</span>
+                <span>Přehled</span>
             </div>
-            <span class="text-[10px] text-slate-400 dark:text-slate-500">Vše</span>
+
         </button>
 
         <button type="button" data-drawer-view="shifts"
@@ -134,13 +134,24 @@
                 </svg>
                 <span>Směny k výměně</span>
             </div>
-            {% if market_total %}
-                <span class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                    {{ market_total }}
-                </span>
-            {% endif %}
+            <span data-offer-count {% if not market_count %}hidden{% endif %} class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">{{ market_count }}</span>
         </button>
 
+        {% if is_manager %}
+        <button type="button" data-drawer-view="manager" class="drawer-nav-item w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-left text-slate-700 dark:text-slate-300">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.75" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+            Správa týmu
+        </button>
+        {% endif %}
+        <button type="button" data-drawer-view="all" class="drawer-nav-item w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-left text-slate-700 dark:text-slate-300">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.75" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+            Zobrazit vše
+        </button>
+        <button id="installApp" type="button" class="px-3 py-2 underline" hidden>Nainstalovat ShiftSwap</button>
+        <details id="installHelp" class="px-3 py-2" hidden>
+            <summary style="cursor:pointer">Přidat na plochu</summary>
+            <p class="mt-2">Na iPhonu otevřete v Safari nabídku Sdílet → Přidat na plochu. V Chromu zvolte v nabídce prohlížeče Přidat na plochu nebo Nainstalovat aplikaci.</p>
+        </details>
         <div class="pt-3 border-t border-slate-100 dark:border-slate-800 mt-2">
             <button type="button" data-action="toggle-theme"
                     class="w-full flex items-center justify-between px-3 py-2 rounded-md text-left text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition">

@@ -73,6 +73,42 @@ class DashboardNavigationTests(TestCase):
         self.assertIn('confirmActionModal', content)
         self.assertNotIn('cdn.tailwindcss.com', content)
 
+    def test_employee_overview_has_personal_shortcuts_only(self):
+        self.client.force_login(self.user1)
+        response = self.client.get('/')
+        self.assertContains(response, 'data-open-view="home"')
+        self.assertContains(response, 'data-views="shifts home"')
+        self.assertNotContains(response, 'data-open-view="manager"')
+        self.assertNotContains(response, 'data-drawer-view="manager"')
+        self.assertNotContains(response, 'id="section-manager"')
+        self.assertEqual(response.context['next_shift'].user_id, self.user1.pk)
+
+    def test_manager_overview_and_team_tools(self):
+        self.user1.profile.role = 'manager'
+        self.user1.profile.save(update_fields=['role'])
+        self.client.force_login(self.user1)
+        response = self.client.get('/')
+        self.assertContains(response, 'data-views="calendar home"')
+        self.assertContains(response, 'data-open-view="manager"')
+        self.assertContains(response, 'data-drawer-view="manager"')
+        for panel in ('team-create', 'manager-shifts', 'team-people', 'team-history'):
+            self.assertContains(response, f'id="{panel}"', count=1)
+        self.assertNotContains(response, 'id="rosterSearch"')
+
+    def test_next_shift_is_independent_of_pagination(self):
+        now = timezone.now()
+        current = Shift.objects.create(user=self.user1, company=self.company,
+                                       start_time=now-timedelta(hours=1), end_time=now+timedelta(hours=1))
+        for day in range(10, 22):
+            start = now + timedelta(days=day)
+            Shift.objects.create(user=self.user1, company=self.company, start_time=start,
+                                 end_time=start+timedelta(hours=2))
+        self.client.force_login(self.user1)
+        response = self.client.get('/?shifts_page=2')
+        self.assertEqual(response.context['next_shift'], current)
+        self.assertContains(response, 'Probíhající směna')
+        self.assertNotIn(current, response.context['shifts'])
+
     def test_offer_and_cancel_shift(self):
         self.client.force_login(self.user1)
         # GET must not mutate state

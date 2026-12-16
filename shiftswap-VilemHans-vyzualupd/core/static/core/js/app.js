@@ -73,77 +73,35 @@ function closeDrawer() {
     isDrawerOpen = false;
 }
 
-function switchView(viewName) {
-    const sections = {
-        'shifts': document.getElementById('section-shifts'),
-        'market': document.getElementById('section-market'),
-        'calendar': document.getElementById('section-calendar')
-    };
-    if (!sections.shifts || !sections.market || !sections.calendar) return;
+const viewHashes = {
+    home: '#prehled', shifts: '#moje-smeny', market: '#burza',
+    calendar: '#kalendar', manager: '#sprava', all: '#vse'
+};
 
-    const viewTitles = {
-        'shifts': 'Moje nadcházející směny',
-        'market': 'Burza směn (Volné směny)',
-        'calendar': 'Kalendář směn',
-        'all': 'Všechny sekce'
-    };
-
-    if (viewName === 'all') {
-        Object.values(sections).forEach(sec => sec.classList.remove('hidden'));
-        document.getElementById('viewBanner').classList.add('hidden');
-        document.getElementById('currentViewBadgeText').textContent = 'Všechny sekce';
-    } else {
-        Object.entries(sections).forEach(([key, sec]) => {
-            if (key === viewName) {
-                sec.classList.remove('hidden');
-            } else {
-                sec.classList.add('hidden');
-            }
-        });
-
-        const banner = document.getElementById('viewBanner');
-        banner.classList.remove('hidden');
-        document.getElementById('viewBannerTitle').textContent = viewTitles[viewName];
-        document.getElementById('currentViewBadgeText').textContent = viewTitles[viewName];
+function switchView(view, initial = false) {
+    const main = document.getElementById('dashboardMain');
+    if (!main) return;
+    if (!Object.hasOwn(viewHashes, view) || (view === 'manager' && !document.getElementById('section-manager'))) {
+        view = 'home';
     }
-
-    document.querySelectorAll('.drawer-nav-item').forEach(item => {
-        if (item.getAttribute('data-drawer-view') === viewName) {
-            item.classList.add('active');
-        } else {
-            item.classList.remove('active');
-        }
+    const calendar = document.getElementById('section-calendar');
+    const wasHidden = calendar.hidden;
+    main.dataset.view = view;
+    main.querySelectorAll('[data-views]').forEach(section => {
+        section.hidden = view !== 'all' && !section.dataset.views.split(' ').includes(view);
     });
-
-    document.querySelectorAll('.quick-pill').forEach(pill => {
-        const isCurrentView = pill.getAttribute('data-pill-view') === viewName;
-        pill.classList.toggle('is-active', isCurrentView);
-        if (isCurrentView) pill.setAttribute('aria-current', 'page');
-        else pill.removeAttribute('aria-current');
-        if (isCurrentView) {
-            pill.classList.add('text-slate-900', 'dark:text-white', 'bg-white', 'dark:bg-slate-700', 'shadow-2xs', 'font-semibold');
-            pill.classList.remove('text-slate-600', 'dark:text-slate-400');
-        } else {
-            pill.classList.remove('text-slate-900', 'dark:text-white', 'bg-white', 'dark:bg-slate-700', 'shadow-2xs', 'font-semibold');
-            pill.classList.add('text-slate-600', 'dark:text-slate-400');
-        }
+    document.querySelectorAll('.workspace-nav button, [data-drawer-view]').forEach(item => {
+        const active = (item.dataset.drawerView || item.dataset.openView) === view;
+        item.classList.toggle('active', active);
+        if (active) item.setAttribute('aria-current', 'page');
+        else item.removeAttribute('aria-current');
     });
-
-    try {
-        localStorage.setItem('shift_swap_view', viewName);
-    } catch (e) {}
-
-    const hashMapping = {
-        'shifts': '#moje-smeny',
-        'market': '#burza',
-        'calendar': '#kalendar',
-        'all': '#vse'
-    };
-    if (history.replaceState) {
-        history.replaceState(null, '', hashMapping[viewName] || '#vse');
+    try { localStorage.setItem('shift_swap_workspace', view); } catch {}
+    if (location.hash !== viewHashes[view]) {
+        history.replaceState(null, '', viewHashes[view]);
     }
-
-    if ((viewName === 'calendar' || viewName === 'all') && calendarInstance) {
+    if (!initial) window.scrollTo({top: 0, behavior: 'instant'});
+    if (wasHidden && !calendar.hidden && calendarInstance) {
         requestAnimationFrame(() => {
             calendarInstance.updateSize();
             calendarInstance.refetchEvents();
@@ -151,11 +109,33 @@ function switchView(viewName) {
     }
 }
 
+function showDashboard(hash, initial = false) {
+    const anchors = ['#manager-shifts', '#team-history', '#section-manager'];
+    const target = anchors.includes(hash) ? document.getElementById(hash.slice(1)) : null;
+    let view = Object.keys(viewHashes).find(key => viewHashes[key] === hash);
+    if (hash === '#vymena') view = 'market';
+    if (target) view = 'manager';
+    if (!view) {
+        try { view = localStorage.getItem('shift_swap_workspace'); } catch {}
+    }
+    switchView(view || 'home', initial);
+    if (target) {
+        const panel = target.closest('details');
+        if (panel) panel.open = true;
+        requestAnimationFrame(() => target.scrollIntoView({block: 'start'}));
+    }
+}
+
 function focusManagerShiftForm() {
     const employeeField = document.getElementById('managerEmployee');
     if (!employeeField) return;
-    employeeField.scrollIntoView({behavior: 'smooth', block: 'center'});
-    window.setTimeout(() => employeeField.focus({preventScroll: true}), 350);
+    switchView('manager');
+    document.getElementById('team-create').open = true;
+    const selected = document.getElementById('calendarEmployeeFilter')?.value;
+    if (selected && !employeeField.dataset.edited && [...employeeField.options].some(o => o.value === selected)) {
+        employeeField.value = selected;
+    }
+    employeeField.focus({preventScroll: true});
 }
 
 document.addEventListener('click', event => {
@@ -177,6 +157,10 @@ document.addEventListener('click', event => {
             case 'close-shift': closeShiftModal(); break;
             case 'close-confirm': closeConfirmModal(); break;
             case 'new-shift': focusManagerShiftForm(); break;
+            case 'review-requests':
+                switchView('manager');
+                document.getElementById('team-requests')?.scrollIntoView({block: 'start'});
+                break;
         }
     }
 });
@@ -222,18 +206,22 @@ function openShiftModal(eventObj, onEditTime) {
     document.getElementById('modalTitle').textContent = eventObj.title || 'Detail směny';
     document.getElementById('modalTime').textContent = props.dateStr || `${startDate} – ${endDate}`;
     document.getElementById('modalOwner').textContent = props.owner || '—';
-    document.getElementById('modalStatus').textContent = props.statusLabel || 'Přiřazeno';
+    document.getElementById('modalStatus').textContent = (props.urgent ? 'Záskok do 24 h · ' : '') + (props.statusLabel || 'Přiřazeno');
     document.getElementById('modalNote').textContent = props.note || 'Bez poznámky';
 
     const badge = document.getElementById('modalTypeBadge');
     const actionContainer = document.getElementById('modalActionContainer');
     actionContainer.replaceChildren();
+    actionContainer.dataset.deadline = props.type === 'manager_shift' ? '' : props.exchangeDeadline || '';
 
+    const expired = Date.parse(props.exchangeDeadline) <= exchangeTime();
     if (props.type === 'my_shift') {
         badge.textContent = 'Moje směna';
         badge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800';
 
-        if (props.canOffer) {
+        if (expired) {
+            addModalMessage(actionContainer, 'Směna už začala.', 'text-xs text-slate-500');
+        } else if (props.canOffer) {
             addModalAction(actionContainer,
                 `/offer/${props.shiftId}/`,
                 'Nabídnout k výměně',
@@ -268,7 +256,9 @@ function openShiftModal(eventObj, onEditTime) {
         badge.textContent = 'Burza směn';
         badge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800';
 
-        if (props.isRequested) {
+        if (expired) {
+            addModalMessage(actionContainer, 'Tato nabídka už vypršela.', 'text-xs text-slate-500');
+        } else if (props.isRequested) {
             addModalAction(actionContainer,
                 `/cancel-request/${props.shiftId}/`,
                 'Zrušit žádost',
@@ -276,7 +266,7 @@ function openShiftModal(eventObj, onEditTime) {
                 'Opravdu chcete zrušit svou žádost o tuto směnu?'
             );
         } else if (props.hasConflict) {
-            addModalMessage(actionContainer, 'Překrývá se s vaší směnou',
+            addModalMessage(actionContainer, props.conflictReason || 'Směnu nelze převzít.',
                 'px-3 py-1.5 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-medium');
         } else {
             addModalAction(actionContainer,
@@ -374,6 +364,63 @@ function renderMonthShift(h, event) {
     );
 }
 
+const rosterFilter = {query: '', scheduled: false};
+function normalizeName(name) {
+    return name.trim().toLocaleLowerCase('cs').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+let selectedAgendaDay;
+
+function renderAgendaWeek(h, calendar, selectEmployee) {
+    const zone = 'Europe/Prague';
+    const monday = luxon.DateTime.fromJSDate(calendar.view.currentStart, {zone, locale: 'cs'});
+    const today = luxon.DateTime.now().setZone(zone).toISODate();
+    const events = calendar.getEvents().sort((a, b) => a.start - b.start);
+    const days = Array.from({length: 7}, (_, i) => {
+        const date = monday.plus({days: i});
+        const key = date.toISODate();
+        return {key, date, events: events.filter(event => event.startStr.slice(0, 10) === key)};
+    });
+    const current = days.find(day => day.key === selectedAgendaDay)
+        || days.find(day => day.key === today) || days.find(day => day.events.length) || days[0];
+
+    function chooseDay(event) {
+        const button = event.currentTarget;
+        selectedAgendaDay = button.dataset.day;
+        const agenda = button.closest('.week-agenda');
+        agenda.querySelectorAll('[data-day]').forEach(item =>
+            item.setAttribute('aria-pressed', String(item === button)));
+        agenda.querySelectorAll('[data-agenda-date]').forEach(list => {
+            list.hidden = list.dataset.agendaDate !== selectedAgendaDay;
+        });
+    }
+    function shift(event) {
+        const props = event.extendedProps;
+        const manager = props.type === 'manager_shift';
+        const label = manager ? props.owner : event.title;
+        const edit = manager ? () => selectEmployee(props.employeeId, event.start) : null;
+        const status = props.isRequested || (props.status === 'offered' && props.type !== 'market_shift')
+            ? 'offered' : props.type === 'market_shift' ? 'market' : 'assigned';
+        return h('button', {key: event.id, type: 'button', className: 'agenda-shift border-transparent ' + status,
+            onClick: () => openShiftModal(event, edit)},
+            h('span', null, calendarSegmentLabel(props)),
+            h('span', null, label, props.position && h('small', null, props.position)),
+            h('span', {'aria-hidden': 'true'}, '›'));
+    }
+    return h('div', {className: 'week-agenda'},
+        h('div', {className: 'agenda-days', role: 'group', 'aria-label': 'Den v týdnu'},
+            days.map(day => h('button', {type: 'button', key: day.key, 'data-day': day.key,
+                'aria-label': day.date.toFormat('cccc d. M.') + ', počet směn ' + day.events.length,
+                'aria-current': day.key === today ? 'date' : undefined,
+                'aria-pressed': day === current, onClick: chooseDay},
+                day.date.toFormat('ccc'), h('strong', null, day.date.day),
+                day.events.length > 0 && h('i', {'aria-hidden': 'true'})))),
+        h('div', {'aria-live': 'polite'}, days.map(day =>
+            h('div', {key: day.key, 'data-agenda-date': day.key, hidden: day !== current},
+                h('h3', null, day.date.toFormat('cccc d. MMMM')),
+                day.events.length ? day.events.map(shift) : h('p', null, 'Tento den nejsou žádné směny.')))));
+}
+
 function renderTeamWeek(h, calendar, employeeFilter, selectEmployee) {
     const zone = 'Europe/Prague';
     const monday = luxon.DateTime.fromJSDate(calendar.view.currentStart, {zone, locale: 'cs'});
@@ -433,16 +480,22 @@ function renderTeamWeek(h, calendar, employeeFilter, selectEmployee) {
     }
 
     const rows = [...employees].sort((a, b) => a[1].localeCompare(b[1], 'cs'));
+    const matches = rows.filter(([id, name]) =>
+        (!rosterFilter.scheduled || days.some(day => day.shifts.has(id))) &&
+        normalizeName(name).includes(rosterFilter.query));
+    const count = document.getElementById('rosterMatches');
+    const result = matches.length === rows.length ? '' : 'Zobrazeno ' + matches.length + ' z ' + rows.length;
+    if (count && count.textContent !== result) count.textContent = result;
     return h('div', {className: 'team-week', role: 'region', 'aria-label': 'Týdenní rozvrh týmu', tabIndex: 0},
         h('table', {'aria-label': 'Směny podle zaměstnanců'},
             h('thead', null, h('tr', null,
-                h('th', {scope: 'col'}, `Tým (${rows.length})`),
+                h('th', {scope: 'col'}, `Tým (${matches.length})`),
                 days.map(dayHeader))),
-            h('tbody', null, rows.length ? rows.map(employeeRow) :
-                h('tr', null, h('td', {colSpan: 8}, 'Žádní zaměstnanci k zobrazení.'))),
-            rows.length > 0 && h('tfoot', null, h('tr', null,
+            h('tbody', null, matches.length ? matches.map(employeeRow) :
+                h('tr', null, h('td', {colSpan: 8}, 'Výběru neodpovídá žádný zaměstnanec.'))),
+            matches.length > 0 && h('tfoot', null, h('tr', null,
                 h('th', {scope: 'row'}, 'Počet lidí'),
-                days.map(day => h('td', {key: day.key}, day.shifts.size || '–'))))
+                days.map(day => h('td', {key: day.key}, matches.filter(([id]) => day.shifts.has(id)).length || '–'))))
         )
     );
 }
@@ -1195,19 +1248,68 @@ function initEuropeanTemplateDatePickers() {
     });
 }
 
+function initRecipientPickers() {
+    for (const form of document.querySelectorAll('.recipient-picker')) {
+        const submit = form.querySelector('button[type=submit]');
+        const search = form.querySelector('.recipient-search');
+        const options = form.querySelectorAll('.recipient-option');
+        const empty = form.querySelector('.recipient-empty');
+        const updateChoice = () => {
+            if (!submit) return;
+            const choice = form.querySelector('input[name=target_user]:checked');
+            submit.disabled = !choice;
+            if (choice) {
+                const name = choice.closest('label').querySelector('span').textContent;
+                form.dataset.confirm = 'Nabídnout směnu ' + form.dataset.shiftTime + ' uživateli ' + name + '?';
+            }
+        };
+        form.addEventListener('change', updateChoice);
+        search?.addEventListener('input', () => {
+            const query = normalizeName(search.value);
+            form.querySelector('.recipient-options').scrollTop = 0;
+            let matches = 0;
+            for (const option of options) {
+                option.hidden = !normalizeName(option.querySelector('span').textContent).includes(query);
+                if (!option.hidden) matches++;
+                const selected = option.querySelector('input:checked');
+                if (option.hidden && selected) selected.checked = false;
+            }
+            empty.hidden = matches > 0;
+            updateChoice();
+        });
+        updateChoice();
+    }
+}
+
 function initDashboardReturn() {
     const main = document.getElementById('dashboardMain');
     if (!main) return;
     const key = 'shift_swap_dashboard_return';
     const panels = [...main.querySelectorAll('.manager-collapsible')];
+    const search = document.getElementById('peopleSearch');
+    function filterPeople() {
+        const name = normalizeName(search.value);
+        const people = main.querySelectorAll('[data-employee-name]');
+        let visible = 0;
+        people.forEach(row => {
+            row.hidden = !normalizeName(row.dataset.employeeName).includes(name);
+            if (!row.hidden) visible++;
+        });
+        document.getElementById('peopleEmpty').hidden = visible > 0;
+    }
+    search?.addEventListener('input', filterPeople);
     function remember(form) {
-        const anchor = form.closest('.upcoming-row, #market-filters, #manager-shifts, section[id]') ||
+        const anchor = form.closest('.upcoming-row, .person-row, #market-filters, .manager-collapsible[id], #team-requests, section[id]') ||
             (form.closest('#shiftDetailModal') && document.getElementById('section-calendar'));
         const state = {
             time: Date.now(), path: location.pathname, y: window.scrollY,
             anchor: anchor?.id, top: anchor?.getBoundingClientRect().top,
             open: panels.map(panel => panel.open),
+            moreExchanges: document.getElementById('more-exchanges')?.open,
+            search: search?.value,
+            roster: {...rosterFilter},
             view: location.hash,
+            agendaDay: selectedAgendaDay,
             calendar: calendarInstance?.view.type,
             date: calendarInstance?.getDate().toISOString(),
             employee: document.getElementById('calendarEmployeeFilter')?.value
@@ -1236,8 +1338,21 @@ function initDashboardReturn() {
     panels.forEach((panel, index) => {
         if (state.open[index]) panel.open = true;
     });
+    const moreExchanges = document.getElementById('more-exchanges');
+    if (moreExchanges && state.moreExchanges) moreExchanges.open = true;
+    if (search && state.search) {
+        search.value = state.search;
+        filterPeople();
+    }
+    if (state.roster && document.getElementById('rosterSearch')) {
+        rosterFilter.query = document.getElementById('rosterSearch').value = state.roster.query;
+        rosterFilter.scheduled = document.getElementById('rosterScheduled').checked = state.roster.scheduled;
+    }
     const anchor = document.getElementById(state.anchor);
     if (anchor?.matches('.upcoming-row')) anchor.open = true;
+    if (anchor?.matches('.person-row') && anchor.querySelector('details')) {
+        anchor.querySelector('details').open = true;
+    }
     const restore = () => {
         const y = anchor?.getClientRects().length
             ? window.scrollY + anchor.getBoundingClientRect().top - state.top : state.y;
@@ -1257,8 +1372,13 @@ function initDashboardReturn() {
 }
 
 document.addEventListener('DOMContentLoaded', function() {
+    initRecipientPickers();
     const dashboardReturn = initDashboardReturn();
+    selectedAgendaDay = dashboardReturn?.agendaDay;
     initManagerShiftDateTime();
+    document.getElementById('managerEmployee')?.addEventListener('change', event => {
+        event.target.dataset.edited = 'true';
+    });
     initShiftTemplateTimePickers();
     initEuropeanTemplateDatePickers();
     const drawerOverlay = document.getElementById('drawerOverlay');
@@ -1331,7 +1451,12 @@ document.addEventListener('DOMContentLoaded', function() {
         if (employeeFilter && dashboardReturn?.employee) employeeFilter.value = dashboardReturn.employee;
         const showTeam = document.getElementById('calendarShowTeam');
         const compactMonth = window.matchMedia('(max-width: 819px)');
-        const weeklyView = () => isManagerCalendar && !employeeFilter.value ? 'teamWeek' : 'timeGridWeek';
+        const mobileWeek = window.matchMedia('(max-width: 700px)');
+        const weeklyView = () => {
+            if (isManagerCalendar && employeeFilter.value) return 'timeGridWeek';
+            if (mobileWeek.matches) return 'agendaWeek';
+            return isManagerCalendar ? 'teamWeek' : 'timeGridWeek';
+        };
         const toolbar = () => ({
             left: 'title',
             center: 'prev,next today',
@@ -1380,12 +1505,16 @@ document.addEventListener('DOMContentLoaded', function() {
         calendarInstance = new FullCalendar.Calendar(calendarEl, {
             initialView: monthView ? 'dayGridMonth' : weeklyView(),
             initialDate: dashboardReturn?.date,
-            views: isManagerCalendar ? {
+            views: {
+                agendaWeek: {
+                    duration: {weeks: 1}, buttonText: 'Týden',
+                    content: (_, h) => renderAgendaWeek(h, calendarInstance, selectEmployee)
+                },
                 teamWeek: {
                     duration: {weeks: 1},
                     content: (_, h) => renderTeamWeek(h, calendarInstance, employeeFilter, selectEmployee)
                 }
-            } : {},
+            },
             locale: 'cs',
             timeZone: 'Europe/Prague',
             firstDay: 1,
@@ -1492,7 +1621,22 @@ document.addEventListener('DOMContentLoaded', function() {
             eventDrop: moveShift,
             eventResize: moveShift
         });
+        const filter = document.querySelector('.roster-filter');
+        if (filter) {
+            calendarInstance.on('datesSet', info => { filter.hidden = info.view.type !== 'teamWeek'; });
+            filter.addEventListener('input', () => {
+                rosterFilter.query = normalizeName(document.getElementById('rosterSearch').value);
+                rosterFilter.scheduled = document.getElementById('rosterScheduled').checked;
+                calendarInstance.render();
+            });
+        }
         calendarInstance.render();
+        mobileWeek.addEventListener('change', () => {
+            calendarInstance.batchRendering(() => {
+                calendarInstance.setOption('headerToolbar', toolbar());
+                if (calendarInstance.view.type !== 'dayGridMonth') calendarInstance.changeView(weeklyView());
+            });
+        });
         compactMonth.addEventListener('change', () => {
             calendarInstance.setOption('dayMaxEvents', compactMonth.matches ? 0 : 2);
         });
@@ -1504,19 +1648,28 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     if (document.getElementById('section-shifts')) {
-        const hash = dashboardReturn?.view || window.location.hash;
-        let initialView = 'all';
-
-        if (hash === '#moje-smeny') initialView = 'shifts';
-        else if (hash === '#burza' || hash === '#vymena') initialView = 'market';
-        else if (hash === '#kalendar') initialView = 'calendar';
-        else if (hash === '#vse') initialView = 'all';
-        else {
-            const savedView = localStorage.getItem('shift_swap_view');
-            if (savedView && ['shifts', 'market', 'calendar', 'all'].includes(savedView)) {
-                initialView = savedView;
-            }
+        const targetId = document.getElementById('dashboardMain').dataset.noticeTarget;
+        const target = targetId && document.getElementById(targetId);
+        if (target) {
+            const view = targetId.startsWith('team-') ? 'manager' :
+                targetId.startsWith('market-') ? 'market' : 'shifts';
+            switchView(view, true);
+            const panel = target.closest('details');
+            if (panel) panel.open = true;
+            target.tabIndex = -1;
+            target.classList.add('notice-target');
+            requestAnimationFrame(() => {
+                target.focus({preventScroll: true});
+                target.scrollIntoView({block: 'center'});
+            });
+        } else {
+            showDashboard(dashboardReturn?.view || location.hash, true);
         }
-        switchView(initialView);
+        const url = new URL(location.href);
+        if (url.searchParams.has('notice')) {
+            url.searchParams.delete('notice');
+            history.replaceState(null, '', url);
+        }
+        window.addEventListener('hashchange', () => showDashboard(location.hash));
     }
 });

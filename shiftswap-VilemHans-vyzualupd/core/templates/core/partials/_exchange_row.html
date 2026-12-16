@@ -1,0 +1,41 @@
+{% load core_tags %}
+<article class="exchange-row" id="exchange-{{ req.pk }}" data-request-until="{{ req.exchange_deadline|date:'c' }}"
+         aria-label="{% if req.direct_offer %}Přímé nabídky směn{% else %}Žádost z burzy{% endif %}">
+    {% include "core/partials/_exchange_shift.html" %}
+    <div class="exchange-progress">
+        {% if req.progress.confirmed and not approval_required %}
+            <strong>Pravidla se změnila</strong>
+            <p>Odesílatel musí nabídku stáhnout a poslat znovu.</p>
+        {% else %}
+            <strong>{% if req.progress.my_turn %}Na řadě jste vy{% elif req.progress.waiting_for_manager %}Čeká na manažera{% else %}Čeká na odpověď · {{ req.progress.deciding_user|company_login_name }}{% endif %}</strong>
+            <ol aria-label="Průběh výměny">
+                <li class="is-done">{% if req.direct_offer %}Nabídnuto{% else %}Požádáno{% endif %}</li>
+                <li {% if req.progress.confirmed %}class="is-done"{% else %}aria-current="step"{% endif %}>{% if req.direct_offer %}Přijetí{% else %}Potvrzení{% endif %}</li>
+                {% if approval_required %}<li {% if req.progress.waiting_for_manager %}aria-current="step"{% endif %}>Manažer</li>{% endif %}
+            </ol>
+        {% endif %}
+        {% if req.exchange_deadline <= urgent_until %}<span class="exchange-urgent">Záskok do 24 h</span>{% endif %}
+    </div>
+    <div class="exchange-actions">
+        {% if req.progress.my_turn %}
+            <form method="post" action="{% url 'approve_request' req.pk %}"
+                  data-confirm="{% if req.progress.waiting_for_manager %}Schválit výměnu jako manažer?{% elif approval_required %}Potvrdit a předat manažerovi ke schválení?{% elif req.direct_offer %}Převzít směnu {{ req.shift.time_range }}?{% elif req.offered_shift %}Vyměnit směny s kolegou {{ req.accepted_by|company_login_name }}?{% else %}Předat směnu kolegovi {{ req.accepted_by|company_login_name }}?{% endif %}">
+                {% csrf_token %}
+                <button class="exchange-approve">{% if req.progress.waiting_for_manager %}Schválit{% elif req.direct_offer %}Přijmout{% elif approval_required %}Potvrdit{% elif req.offered_shift %}Vyměnit{% else %}Předat směnu{% endif %}</button>
+            </form>
+        {% endif %}
+        {% if req.direct_offer and req.offered_by_id == user.pk %}
+            <form method="post" action="{% url 'cancel_direct_offer' req.pk %}" data-confirm="Stáhnout nabídku směny?">
+                {% csrf_token %}<button>Stáhnout nabídku</button>
+            </form>
+        {% elif not req.direct_offer and req.accepted_by_id == user.pk %}
+            <form method="post" action="{% url 'cancel_request' req.shift_id %}" data-confirm="Zrušit žádost o směnu?">
+                {% csrf_token %}<button>Zrušit žádost</button>
+            </form>
+        {% elif req.progress.my_turn or not req.direct_offer %}
+            <form method="post" action="{% url 'reject_request' req.pk %}" data-confirm="{% if req.owner_approved and not req.direct_offer %}Odvolat potvrzení a zrušit žádost?{% else %}Odmítnout výměnu směny?{% endif %}">
+                {% csrf_token %}<button>{% if req.owner_approved and not req.direct_offer %}Zrušit žádost{% else %}Odmítnout{% endif %}</button>
+            </form>
+        {% endif %}
+    </div>
+</article>

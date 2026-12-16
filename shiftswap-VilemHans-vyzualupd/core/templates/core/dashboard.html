@@ -1,5 +1,6 @@
 {% extends "core/base.html" %}
-{% load core_tags %}
+{% load core_tags static %}
+{% block extra_scripts %}<script defer src="{% static 'core/js/exchange.js' %}?v=bell-1"></script>{% endblock %}
 
 {% block title %}Smart Shift-Swap — Správa a výměna směn{% endblock %}
 
@@ -13,7 +14,11 @@
     {% include "core/partials/_navbar.html" %}
     {% include "core/partials/_drawer.html" %}
 
-    <main id="dashboardMain" class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <aside id="exchangeToast" class="exchange-toast" role="status" hidden>
+        <div><strong></strong><p></p><a href="{% url 'dashboard' %}">Otevřít přehled</a></div>
+        <button type="button" aria-label="Zavřít upozornění">×</button>
+    </aside>
+    <main id="dashboardMain" data-updates="{% url 'exchange_updates' %}" data-account="{{ user.pk }}" data-notice-target="{{ notice_target }}" data-exchanges="{{ exchange_version }}" data-now="{{ server_now|date:'c' }}" class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
 
         {% if messages %}
         <div id="dashboard-messages" class="mb-6 space-y-2" aria-live="polite" aria-label="Upozornění">
@@ -38,185 +43,58 @@
         </div>
         {% endif %}
 
-        <section class="dashboard-welcome" aria-labelledby="dashboardWelcomeTitle">
-            <div class="dashboard-welcome-copy">
-                <span class="dashboard-eyebrow">{% if is_manager %}Přehled provozovny{% else %}Přehled směn{% endif %}</span>
-                <h1 id="dashboardWelcomeTitle">Dobrý den, {% if request.user.first_name %}{{ request.user.first_name }}{% else %}{{ request.user|company_login_name }}{% endif %}</h1>
-                <p>{% if is_manager %}Spravujte směny týmu, schvalujte výměny a mějte provoz pod kontrolou.{% else %}Najděte své směny, požádejte o výměnu nebo si prohlédněte celý rozvrh.{% endif %}</p>
-            </div>
-            <div class="dashboard-welcome-actions">
+        <section class="overview" data-views="home" aria-labelledby="dashboardWelcomeTitle">
+            <div class="overview-heading">
+                <div>
+                    <time datetime="{{ today|date:'Y-m-d' }}">{{ today|date:"l j. F Y"|capfirst }}</time>
+                    <h1 id="dashboardWelcomeTitle">{% if is_manager %}{{ manager_company.name }}{% else %}Přehled směn{% endif %}</h1>
+                </div>
                 {% if is_manager %}
-                <button type="button" class="dashboard-action-primary bg-indigo-600 text-white border border-transparent" data-action="new-shift">＋ Nová směna</button>
-                <button type="button" class="dashboard-action-secondary bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700" data-open-view="calendar">Otevřít kalendář</button>
+                <button type="button" class="overview-action bg-indigo-600 text-white" data-action="new-shift">+ Nová směna</button>
                 {% else %}
-                <button type="button" class="dashboard-action-primary bg-indigo-600 text-white border border-transparent" data-open-view="shifts">Moje směny</button>
-                <button type="button" class="dashboard-action-secondary bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700" data-open-view="market">Najít směnu</button>
+                <button type="button" class="overview-action bg-indigo-600 text-white" data-open-view="market">Najít směnu</button>
                 {% endif %}
             </div>
+            <div class="overview-stats">
+                <button type="button" data-open-view="shifts" class="border-transparent">
+                    <span>{% if current_shift %}Probíhající směna{% else %}Moje nejbližší směna{% endif %}</span>
+                    <strong>{% if next_shift %}{{ next_shift.start_time|date:"D j. n."|capfirst }} · {{ next_shift.start_time|date:"H:i" }}–{{ next_shift.end_time|date:"H:i" }}{% if next_shift.start_time|date:"Ymd" != next_shift.end_time|date:"Ymd" %} (+1 den){% endif %}{% else %}Bez plánované směny{% endif %}</strong>
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+                </button>
+                <div><span>Plán na týden</span><strong>{{ weekly_hours|floatformat:"-1" }} h</strong></div>
+                <div><span>Plán na měsíc</span><strong>{{ monthly_hours|floatformat:"-1" }} h</strong></div>
+            </div>
+            {% if company_pending_requests %}
+            <button type="button" class="overview-pending underline border-transparent" data-action="review-requests">Výměny týmu ({{ company_pending_requests|length }}) · Ke schválení ({{ team_ready }}) →</button>
+            {% endif %}
         </section>
 
-        <nav class="dashboard-mobile-nav" aria-label="Rychlá navigace">
-            <button type="button" class="quick-pill is-active bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="all" data-open-view="all">Přehled</button>
-            <button type="button" class="quick-pill bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="shifts" data-open-view="shifts">Moje směny</button>
-            <button type="button" class="quick-pill bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="market" data-open-view="market">Burza směn</button>
-            <button type="button" class="quick-pill bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700" data-pill-view="calendar" data-open-view="calendar">Kalendář</button>
-        </nav>
-
-        <div class="dashboard-stats mb-5 grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
-            <div class="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs">
-                <span class="dashboard-stat-label">Naplánováno tento týden</span>
-                <strong class="dashboard-stat-value">{{ weekly_hours }} <small>hodin</small></strong>
+        <div class="dashboard-sections" id="moje-smeny">
+            <div class="exchange-update" data-views="home shifts market manager">
+                <p id="exchange-changed" role="status" hidden>
+                    Stav výměn se změnil. <button type="button" class="underline">Aktualizovat přehled</button>
+                </p>
             </div>
-            <div class="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs">
-                <span class="dashboard-stat-label">Naplánováno tento měsíc</span>
-                <strong class="dashboard-stat-value">{{ monthly_hours }} <small>hodin</small></strong>
-            </div>
-            {% if notifications %}
-            <div class="p-3 rounded-lg bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 text-xs min-w-0" style="align-self: start; height: fit-content;">
-                <div class="flex justify-between"><strong>{{ notifications_unread_count }} nových upozornění</strong>
-                  <form method="post" action="{% url 'notifications_read' %}">{% csrf_token %}<button class="underline">Označit vše jako přečtené</button></form>
-                </div>
-                <ul class="mt-2 space-y-1 overflow-y-auto" style="max-height: 16rem; overflow-wrap: anywhere;" aria-label="Unread notifications">
-                    {% for notification in notifications %}
-                    <li class="border-t border-indigo-200 dark:border-indigo-800 pt-1">
-                        <strong>{{ notification.title }}</strong> — {{ notification.message }}
-                        <time class="block text-[10px] text-slate-500" datetime="{{ notification.created_at|date:'c' }}">{{ notification.created_at|date:"d.m.Y H:i" }}</time>
-                    </li>
-                    {% endfor %}
-                </ul>
-            </div>
-            {% endif %}
-        </div>
-
-
-        {% if pending_requests %}
-        <div class="mb-6 p-4 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 transition-colors">
-            <div class="flex items-start gap-3">
-                <div class="w-7 h-7 rounded bg-amber-500 text-white flex items-center justify-center shrink-0 mt-0.5">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                        <circle cx="12" cy="12" r="10"></circle>
-                        <line x1="12" y1="8" x2="12" y2="12"></line>
-                        <line x1="12" y1="16" x2="12.01" y2="16"></line>
-                    </svg>
-                </div>
-                <div class="flex-1 min-w-0">
-                    <div class="flex items-center gap-2">
-                        <h2 class="text-xs font-semibold text-amber-950 dark:text-amber-300 uppercase tracking-wide">
-                            Žádosti o vaši směnu
-                        </h2>
-                        <span class="bg-amber-200 dark:bg-amber-800 text-amber-900 dark:text-amber-100 text-[10px] font-bold px-1.5 py-0.5 rounded">
-                            {{ pending_requests|length }}
-                        </span>
-                    </div>
-                    <p class="text-xs text-amber-800 dark:text-amber-300/90 mt-0.5">
-                        Kolega má zájem o vaši nabízenou směnu. Po schválení bude směna oficiálně převedena na kolegu:
-                    </p>
-
-                    <div class="mt-3 space-y-2">
-                        {% for req in pending_requests %}
-                            <div class="bg-white dark:bg-slate-800 p-3 rounded-md border border-amber-200 dark:border-amber-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                                <div>
-                                    <div class="font-semibold text-slate-900 dark:text-white">
-                                        {{ req.accepted_by|company_login_name }}
-                                        <span class="font-normal text-slate-600 dark:text-slate-400">žádá o směnu:</span>
-                                        <span class="font-medium text-slate-800 dark:text-slate-200 ml-1">
-                                            {{ req.shift.time_range }}
-                                        </span>
-                                    </div>
-                                    {% if req.shift.note %}
-                                        <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Poznámka: {{ req.shift.note }}</div>
-                                    {% endif %}
-                                    {% if req.offered_shift %}
-                                        <div class="text-[11px] text-indigo-700 dark:text-indigo-300 mt-1">Protisměna, kterou nabízí {% if req.accepted_by.get_full_name %}{{ req.accepted_by.get_full_name }}{% else %}{{ req.accepted_by|company_login_name }}{% endif %}: {{ req.offered_shift.time_range }}</div>
-                                    {% endif %}
-                                </div>
-                                <div class="flex items-center gap-2">
-                                    {% if req.owner_approved and not is_manager %}
-                                        <span class="text-[11px] text-amber-700 dark:text-amber-300">Potvrzeno, čeká na manažera</span>
-                                        <form method="post" action="{% url 'reject_request' req.id %}" class="inline" data-confirm="Opravdu chcete zrušit tuto žádost po svém předchozím potvrzení?">
-                                            {% csrf_token %}
-                                            <button type="submit" class="px-2.5 py-1.5 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition">Zrušit žádost</button>
-                                        </form>
-                                    {% else %}
-                                    <form method="post" action="{% url 'approve_request' req.id %}" class="inline"
-                                          data-confirm="Opravdu chcete tuto směnu oficiálně předat kolegovi {{ req.accepted_by|company_login_name }}?">
-                                        {% csrf_token %}
-                                        <button type="submit"
-                                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs transition shadow-2xs">
-                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                                                <polyline points="20 6 9 17 4 12"></polyline>
-                                            </svg>
-                                            <span>{% if req.owner_approved and is_manager %}Finálně schválit a předat směnu{% else %}Předat směnu tomuto kolegovi{% endif %}</span>
-                                        </button>
-                                    </form>
-                                    <form method="post" action="{% url 'reject_request' req.id %}" class="inline"
-                                          data-confirm="Opravdu chcete zamítnout žádost uživatele {{ req.accepted_by|company_login_name }}?">
-                                        {% csrf_token %}
-                                        <button type="submit"
-                                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-700 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 hover:border-rose-200 font-medium text-xs transition shadow-2xs">
-                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                                                <line x1="18" y1="6" x2="6" y2="18"></line>
-                                                <line x1="6" y1="6" x2="18" y2="18"></line>
-                                            </svg>
-                                            <span>Zamítnout</span>
-                                        </button>
-                                    </form>
-                                    {% endif %}
-                                </div>
-                            </div>
-                        {% endfor %}
-                    </div>
-                </div>
-            </div>
-        </div>
-        {% endif %}
-
-        {% if incoming_direct_offers %}
-        <div class="mb-6 p-4 rounded-lg bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60">
-            <h2 class="text-xs font-semibold text-indigo-900 dark:text-indigo-300 uppercase tracking-wide">
-                Přímé nabídky směn ({{ incoming_direct_offers|length }})
-            </h2>
-            <div class="mt-3 space-y-2">
-                {% for req in incoming_direct_offers %}
-                <div class="bg-white dark:bg-slate-800 p-3 rounded-md border border-indigo-200 dark:border-indigo-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                    <div>
-                        <strong>{% if req.offered_by.get_full_name %}{{ req.offered_by.get_full_name }}{% else %}{{ req.offered_by|company_login_name }}{% endif %}</strong>
-                        vám nabízí směnu {{ req.shift.time_range }}.
-                        {% if req.shift.position %}<span class="text-slate-500">Pozice: {{ req.shift.position.name }}</span>{% endif %}
-                    </div>
-                    <div class="flex items-center gap-2">
-                        <form method="post" action="{% url 'approve_request' req.id %}" class="inline">
-                            {% csrf_token %}
-                            <button class="px-3 py-1.5 rounded bg-emerald-600 text-white font-medium">Přijmout</button>
-                        </form>
-                        <form method="post" action="{% url 'reject_request' req.id %}" class="inline">
-                            {% csrf_token %}
-                            <button class="px-3 py-1.5 rounded border text-rose-600 font-medium">Odmítnout</button>
-                        </form>
-                    </div>
-                </div>
+            {% if personal_exchanges %}
+            <section id="my-exchanges" data-views="home shifts market" class="exchange-list" aria-labelledby="exchange-heading">
+                <h2 id="exchange-heading">Moje výměny <span>({{ personal_exchanges|length }})</span></h2>
+                {% for req in personal_exchanges|slice:":3" %}
+                    {% include "core/partials/_exchange_row.html" %}
                 {% endfor %}
-            </div>
-        </div>
-        {% endif %}
-
-        <div id="viewBanner" class="hidden mb-4 p-3 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
-            <div class="flex items-center gap-2 text-slate-600 dark:text-slate-400">
-                <span class="font-medium text-slate-900 dark:text-white" id="viewBannerTitle">Moje směny</span>
-                <span class="text-slate-400 dark:text-slate-600">·</span>
-                <span class="text-slate-500 dark:text-slate-400">Zobrazen pouze vybraný modul</span>
-            </div>
-            <button type="button" data-open-view="all"
-                    class="px-2.5 py-1 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-medium transition">
-                Zobrazit vše
-            </button>
-        </div>
-
-        <div class="space-y-6">
+                {% if personal_exchanges|length > 3 %}
+                    <details id="more-exchanges">
+                        <summary>Další výměny ({{ personal_exchanges|length|add:"-3" }})</summary>
+                        {% for req in personal_exchanges|slice:"3:" %}
+                            {% include "core/partials/_exchange_row.html" %}
+                        {% endfor %}
+                    </details>
+                {% endif %}
+            </section>
+            {% endif %}
 
             <!-- 1. SEKCE: MOJE NADCHÁZEJÍCÍ SMĚNY -->
-            <section id="section-shifts" class="view-section bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-2xs transition-colors">
-                <div id="moje-smeny" class="upcoming-header">
+            <section id="section-shifts" data-views="shifts{% if not is_manager %} home{% endif %}" class="view-section bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-2xs transition-colors">
+                <div class="upcoming-header">
                     <h2 class="font-semibold">Moje nadcházející směny <span>({{ shifts_total }})</span></h2>
                     <a href="{% url 'export_calendar_ics' %}">Stáhnout kalendář (.ics)</a>
                 </div>
@@ -225,7 +103,7 @@
                         {% ifchanged shift.start_time|date:"Y-m" %}
                             <h3 class="upcoming-month">{{ shift.start_time|date:"F Y"|capfirst }}</h3>
                         {% endifchanged %}
-                        <details class="upcoming-row" name="upcoming-shift" id="upcoming-{{ shift.id }}">
+                        <details class="upcoming-row" name="upcoming-shift" id="upcoming-{{ shift.id }}" {% if not shift.started %}data-own-start="{{ shift.start_time|date:'c' }}"{% endif %}>
                             <summary>
                                 <span class="upcoming-day">{{ shift.start_time|date:"D"|capfirst }} {{ shift.start_time|date:"j. n." }}</span>
                                 <span class="upcoming-hours">
@@ -236,14 +114,16 @@
                                 </span>
                                 <span class="upcoming-note">{{ shift.note }}</span>
                                 <span class="upcoming-state{% if shift.pending_direct_offer or shift.status == 'offered' %} active-offer{% endif %}">
-                                    {% if shift.pending_direct_offer %}Přímá nabídka{% elif shift.status == 'offered' %}Na burze{% else %}Přiřazeno{% endif %}
+                                    {% if shift.started %}Probíhá{% elif shift.pending_direct_offer %}Přímá nabídka{% elif shift.status == 'offered' %}Na burze{% else %}Přiřazeno{% endif %}
                                 </span>
-                                <span class="upcoming-toggle">Výměna</span>
+                                <span class="upcoming-toggle">{% if shift.started %}Detail{% else %}Výměna{% endif %}</span>
                             </summary>
                             <div class="upcoming-detail">
                                 {% if shift.note %}<p>{{ shift.note }}</p>{% endif %}
-                                {% if shift.status == 'assigned' and shift.pending_direct_offer %}
-                                    <span role="status">Přímá nabídka čeká na {% if shift.pending_direct_offer.accepted_by.get_full_name %}{{ shift.pending_direct_offer.accepted_by.get_full_name }}{% else %}{{ shift.pending_direct_offer.accepted_by|company_login_name }}{% endif %}</span>
+                                {% if shift.started %}
+                                    <span>Po začátku směny už výměna není možná.</span>
+                                {% elif shift.status == 'assigned' and shift.pending_direct_offer %}
+                                    <span role="status">{% if shift.pending_direct_offer.recipient_approved %}Přijato · {% if approval_required %}čeká na manažera{% else %}změnila se pravidla schvalování{% endif %}{% else %}Čeká se na odpověď · {{ shift.pending_direct_offer.accepted_by|company_login_name }}{% endif %}</span>
                                     <form method="post" action="{% url 'cancel_direct_offer' shift.pending_direct_offer.id %}" data-confirm="Opravdu chcete stáhnout tuto přímou nabídku?">
                                         {% csrf_token %}
                                         <button type="submit" class="border">Stáhnout nabídku</button>
@@ -251,20 +131,9 @@
                                 {% elif shift.status == 'assigned' %}
                                     <form method="post" action="{% url 'offer_shift' shift.id %}" data-confirm="Opravdu chcete tuto směnu nabídnout k výměně?">
                                         {% csrf_token %}
-                                        <button type="submit" class="border">Nabídnout k výměně</button>
+                                        <button type="submit" class="border">Nabídnout na burze</button>
                                     </form>
-                                    {% if colleagues %}
-                                        <form method="post" action="{% url 'offer_shift' shift.id %}" data-confirm="Chcete tuto směnu nabídnout vybranému kolegovi?">
-                                            {% csrf_token %}
-                                            <select name="target_user" required aria-label="Vybrat kolegu">
-                                                <option value="">Vybrat kolegu…</option>
-                                                {% for emp in colleagues %}
-                                                    <option value="{{ emp.id }}">{% if emp.get_full_name %}{{ emp.get_full_name }}{% else %}{{ emp|company_login_name }}{% endif %}</option>
-                                                {% endfor %}
-                                            </select>
-                                            <button type="submit" class="border">Nabídnout přímo</button>
-                                        </form>
-                                    {% endif %}
+                                    {% include "core/partials/_recipient_picker.html" %}
                                 {% elif shift.status == 'offered' %}
                                     <form method="post" action="{% url 'cancel_offer' shift.id %}">
                                         {% csrf_token %}
@@ -291,7 +160,7 @@
             </section>
 
             <!-- 2. SEKCE: BURZA SMĚN -->
-            <section id="section-market" class="view-section bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-2xs transition-colors">
+            <section id="section-market" data-views="market" class="view-section bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-2xs transition-colors">
                 <div class="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
                     <div class="flex items-center gap-3">
                         <div class="w-8 h-8 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 flex items-center justify-center border border-amber-100 dark:border-amber-900/50">
@@ -300,13 +169,13 @@
                             </svg>
                         </div>
                         <div>
-                            <h2 class="text-sm font-semibold text-slate-900 dark:text-white leading-none">Burza směn (Volné směny od kolegů)</h2>
-                            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Směny nabízené ostatními zaměstnanci, které si můžete převzít</p>
+                            <h2 class="text-sm font-semibold text-slate-900 dark:text-white leading-none">Burza směn</h2>
+                            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Nejdřív směny, které můžete převzít.</p>
                         </div>
                     </div>
                     {% if market_total %}
                         <span class="px-2 py-0.5 rounded text-xs font-medium bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                            {{ market_total }} k dispozici
+                            Nabídky (<span id="marketCount">{{ market_total }}</span>)
                         </span>
                     {% endif %}
                 </div>
@@ -321,16 +190,18 @@
                         <option value="">Všechny pozice</option>
                         {% for position in positions %}<option value="{{ position.id }}" {% if request.GET.position == position.id|stringformat:"s" %}selected{% endif %}>{{ position.name }}</option>{% endfor %}
                     </select>
-                    <label class="flex items-center gap-2 px-2"><input type="checkbox" name="hide_conflicts" value="1" {% if request.GET.hide_conflicts %}checked{% endif %}> Skrýt kolize</label>
-                    <div class="col-span-2 md:col-span-6 flex justify-end gap-2 pt-1">
+                    <label class="flex items-center gap-2 px-2"><input type="checkbox" name="hide_conflicts" value="1" {% if request.GET.hide_conflicts == '1' %}checked{% endif %}> Jen vhodné</label>
+                    <label class="flex items-center gap-2 px-2"><input type="checkbox" name="urgent" value="1" {% if urgent_only %}checked{% endif %}> Do 24 hodin</label>
+                    <div class="market-filter-buttons flex justify-end gap-2">
                         {% if market_filters_active %}<a href="{% url 'dashboard' %}#burza" data-reset-filter class="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition">Vymazat filtry</a>{% endif %}
                         <button class="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition">Použít filtry</button>
                     </div>
                 </form>
+                <p class="market-refresh" hidden>Nabídky se změnily. <button type="button" class="underline">Aktualizovat burzu</button></p>
                 {% if market_shifts %}
                     <div class="divide-y divide-slate-100 dark:divide-slate-800">
                         {% for shift in market_shifts %}
-                            <div class="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition {% if shift.is_requested %}bg-amber-50/30 dark:bg-amber-950/20{% endif %}">
+                            <div id="market-shift-{{ shift.pk }}" data-market-start="{{ shift.start_time|date:'c' }}" class="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition {% if shift.is_requested %}bg-amber-50/30 dark:bg-amber-950/20{% endif %}">
                                 <div class="flex items-start gap-3">
                                     <div class="w-8 h-8 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center font-semibold text-xs shrink-0 mt-0.5 border border-slate-200 dark:border-slate-700">
                                         {{ shift.user|company_login_name|slice:":2"|upper }}
@@ -340,15 +211,16 @@
                                             <span class="font-semibold text-sm text-slate-900 dark:text-white">
                                                 {{ shift.user|company_login_name }} – {{ shift.time_range }}
                                             </span>
+                                            <span class="exchange-urgent" {% if not shift.urgent %}hidden{% endif %}>Záskok do 24 h</span>
                                             {% if shift.is_requested %}
                                                 <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
                                                     <span class="w-1.5 h-1.5 rounded-full bg-amber-600"></span>
-                                                    Zažádáno o směnu
+                                                    {% if shift.bid.progress.waiting_for_manager %}Čeká na manažera{% else %}Zažádáno o směnu{% endif %}
                                                 </span>
                                             {% elif shift.has_conflict %}
                                                 <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
                                                     <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                                                    Překrývá se s vaší směnou
+                                                    {{ shift.conflict_reason }}
                                                 </span>
                                             {% else %}
                                                 <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
@@ -357,14 +229,11 @@
                                                 </span>
                                             {% endif %}
                                         </div>
-                                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5">
-                                            <span>Poznámka:</span>
-                                            <span class="text-slate-700 dark:text-slate-300 font-medium">{{ shift.note|default:"Bez poznámky" }}</span>
-                                        </p>
+                                        {% if shift.position or shift.note %}<p class="text-xs text-slate-500 dark:text-slate-400 mt-1">{% if shift.position %}{{ shift.position.name }}{% if shift.note %} · {% endif %}{% endif %}{{ shift.note }}</p>{% endif %}
                                     </div>
                                 </div>
 
-                                <div class="market-actions flex items-center gap-2 self-end sm:self-auto">
+                                <div class="market-actions{% if shift.has_conflict and not shift.is_requested %} conflict-only{% endif %} flex items-center gap-2 self-end sm:self-auto">
                                     {% if shift.is_requested %}
                                         <span class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-xs font-medium">
                                             <svg class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -385,15 +254,7 @@
                                                 <span>Zrušit žádost</span>
                                             </button>
                                         </form>
-                                    {% elif shift.has_conflict %}
-                                        <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700 text-xs font-medium cursor-not-allowed" title="Tato směna se časově překrývá s vaší stávající směnou">
-                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-                                                <circle cx="12" cy="12" r="10"></circle>
-                                                <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
-                                            </svg>
-                                            <span>Časová kolize</span>
-                                        </span>
-                                    {% else %}
+                                    {% elif not shift.has_conflict %}
                                         <form method="post" action="{% url 'request_shift' shift.id %}" class="market-request"
                                               data-confirm="Opravdu chcete požádat o tuto směnu?">
                                             {% csrf_token %}
@@ -426,19 +287,20 @@
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path>
                             </svg>
                         </div>
-                        <p class="text-xs font-semibold text-slate-700 dark:text-slate-300">V burze aktuálně nejsou žádné nabídky</p>
-                        <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Když některý z kolegů nabídne svou směnu k výměně, objeví se zde.</p>
+                        <p class="text-xs font-semibold text-slate-700 dark:text-slate-300">{% if market_filters_active %}Filtrům neodpovídá žádná nabídka{% else %}Na burze zatím nejsou žádné nabídky{% endif %}</p>
+                        <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{% if market_filters_active %}Zkuste změnit datum nebo vymazat filtry.{% else %}Nabídky kolegů se zobrazí zde.{% endif %}</p>
                     </div>
                 {% endif %}
             </section>
 
             <!-- 3. SEKCE: KALENDÁŘ PRACOVNÍCH SMĚN -->
-            <section id="section-calendar" class="view-section bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-2xs transition-colors">
+            <section id="section-calendar" data-views="calendar{% if is_manager %} home{% endif %}" class="view-section bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-2xs transition-colors">
                 <div class="calendar-heading flex flex-wrap items-center justify-between gap-3">
                     <h2 class="font-semibold text-slate-900 dark:text-white">Kalendář směn</h2>
 
-                    <div class="flex flex-wrap items-center gap-3 text-xs font-medium text-slate-600 dark:text-slate-400">
+                    <div class="calendar-tools flex flex-wrap items-center gap-3 text-xs font-medium text-slate-600 dark:text-slate-400">
                         {% if is_manager %}
+                        <button type="button" data-action="new-shift" class="calendar-create underline border-transparent" data-views="calendar">+ Nová směna</button>
                         <label class="calendar-filter flex items-center gap-2">
                             <select id="calendarEmployeeFilter" aria-label="Zaměstnanec" class="px-2 py-1 rounded border dark:bg-slate-800">
                                 <option value="">Všichni zaměstnanci</option>
@@ -475,7 +337,14 @@
                     </div>
                 </div>
 
-                <div class="p-4 sm:p-5">
+                <div class="calendar-body p-4 sm:p-5">
+                    {% if is_manager and company_employees|length > 7 %}
+                    <div class="roster-filter" hidden>
+                        <input type="search" id="rosterSearch" placeholder="Hledat v týmu" aria-label="Hledat v týmu">
+                        <label><input id="rosterScheduled" type="checkbox"> Jen se směnou tento týden</label>
+                        <span id="rosterMatches" role="status"></span>
+                    </div>
+                    {% endif %}
                     <div id="calendar" data-events-url="{% url 'calendar_events' %}"
                          data-move-url-template="{% url 'move_calendar_shift' 0 %}"
                          data-manager-calendar="{% if is_manager %}true{% else %}false{% endif %}"
@@ -483,74 +352,18 @@
                 </div>
             </section>
 
-            <!-- 4. PŘEHLED ODESLANÝCH ŽÁDOSTÍ -->
-            {% if my_sent_requests %}
-            <section class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 shadow-2xs transition-colors">
-                <div class="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                    <div>
-                        <h2 class="text-sm font-semibold text-slate-900 dark:text-white leading-none">Moje odeslané žádosti o výměnu</h2>
-                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Historie a aktuální stav vašich požadavků na převzetí směn</p>
+            {% if exchange_history %}
+            <details class="exchange-list exchange-history" data-views="shifts market">
+                <summary>Historie výměn{% if exchange_history|length == 10 %} <span>Posledních 10</span>{% endif %}</summary>
+                {% for req in exchange_history %}
+                    <div class="exchange-row" id="past-exchange-{{ req.pk }}">
+                        {% include "core/partials/_exchange_shift.html" %}
+                        <strong class="exchange-result result-{{ req.status }}">
+                            {% if req.expired %}Vypršelo{% elif req.status == 'approved' %}Schváleno{% elif req.status == 'cancelled' %}Zrušeno{% else %}Zamítnuto{% endif %}
+                        </strong>
                     </div>
-                    <span class="text-xs text-slate-500 dark:text-slate-400 font-medium">{{ my_sent_requests|length }} žádostí</span>
-                </div>
-
-                <div class="divide-y divide-slate-100 dark:divide-slate-800">
-                    {% for req in my_sent_requests %}
-                        <div class="p-3 sm:px-5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition">
-                            <div>
-                                <span class="font-semibold text-slate-900 dark:text-white">{% if req.shift %}{{ req.shift.time_range }}{% else %}{{ req.shift_summary }}{% endif %}</span>
-                                {% if req.direct_offer %}
-                                    <span class="text-slate-500 dark:text-slate-400">pro</span>
-                                    <span class="font-medium text-slate-700 dark:text-slate-300">{{ req.accepted_by|company_login_name }}</span>
-                                {% else %}
-                                    <span class="text-slate-500 dark:text-slate-400">od</span>
-                                    <span class="font-medium text-slate-700 dark:text-slate-300">{% if req.shift %}{{ req.shift.user|company_login_name }}{% else %}{{ req.offered_by|company_login_name }}{% endif %}</span>
-                                {% endif %}
-                                {% if req.shift and req.shift.note %}
-                                    <span class="text-slate-400 dark:text-slate-500">({{ req.shift.note }})</span>
-                                {% endif %}
-                                {% if req.offered_shift %}
-                                    <span class="block mt-1 text-[11px] text-indigo-700 dark:text-indigo-300">Nabízíte protisměnu: {{ req.offered_shift.time_range }}</span>
-                                {% endif %}
-                            </div>
-                            <div>
-                                {% if req.status == 'pending' and req.shift %}
-                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                                        <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-                                        {% if req.direct_offer %}{% if req.recipient_approved %}Kolega přijal; čeká na manažera{% else %}Čeká na odpověď kolegy{% endif %}{% elif req.owner_approved %}Vlastník potvrdil; čeká na manažera{% else %}Čeká na schválení{% endif %}
-                                    </span>
-                                {% elif req.status == 'approved' %}
-                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                        Schváleno
-                                    </span>
-                                {% elif req.status == 'cancelled' %}
-                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                                        Zru&#353;eno
-                                    </span>
-                                {% else %}
-                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
-                                        Zamítnuto
-                                    </span>
-                                {% endif %}
-                                {% if req.status == 'pending' %}
-                                    {% if req.direct_offer %}
-                                        <form method="post" action="{% url 'cancel_direct_offer' req.id %}" class="inline" data-confirm="Opravdu chcete stáhnout tuto přímou nabídku?">
-                                            {% csrf_token %}
-                                            <button type="submit" class="ml-2 inline-flex items-center px-2.5 py-1.5 rounded-md bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 hover:border-rose-200 text-xs font-medium transition">Stáhnout nabídku</button>
-                                        </form>
-                                    {% else %}
-                                        <form method="post" action="{% url 'cancel_request' req.shift.id %}" class="inline">
-                                            {% csrf_token %}
-                                            <button type="submit" class="ml-2 underline">Zrušit žádost</button>
-                                        </form>
-                                    {% endif %}
-                                {% endif %}
-                            </div>
-                        </div>
-                    {% endfor %}
-                </div>
-            </section>
+                {% endfor %}
+            </details>
             {% endif %}
 
             <!-- 5. MANAŽERSKÝ PANEL -->

@@ -1,7 +1,8 @@
 from django.urls import path
-from . import auth_views, views
+from . import auth_views, notifications, views
 
 urlpatterns = [
+    path('sw.js', views.app_worker, name='app_worker'),
     path('', views.dashboard, name='dashboard'),
     path('api/calendar-events/', views.calendar_events, name='calendar_events'),
     path('api/calendar-events/<int:shift_id>/move/', views.move_calendar_shift, name='move_calendar_shift'),
@@ -27,7 +28,9 @@ urlpatterns = [
     path('position/create/', views.create_position, name='create_position'),
     path('position/<int:position_id>/delete/', views.delete_position, name='delete_position'),
     path('company/settings/', views.update_company_settings, name='update_company_settings'),
-    path('notifications/read/', views.mark_notifications_read, name='notifications_read'),
+    path('api/exchange-updates/', views.exchange_updates, name='exchange_updates'),
+    path('api/notifications/', notifications.history, name='notification_history'),
+    path('notifications/read/', notifications.mark_read, name='notifications_read'),
     path('company/register/', views.register_company, name='register_company'),
     path('company/activate/<uidb64>/<token>/', views.activate_company, name='activate_company'),
     path('login/', views.login_view, name='login'),

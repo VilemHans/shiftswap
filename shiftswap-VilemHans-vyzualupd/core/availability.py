@@ -1,0 +1,132 @@
+"""Shared eligibility checks for the market, direct offers and final handover."""
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import timedelta, timezone
+from enum import Enum
+
+from django.db.models import Q
+
+from .access import company_shifts
+from .forms import get_week_start, has_shift_length_violation
+from .models import Profile, get_company_login_name
+
+
+class Conflict(Enum):
+    LENGTH = ("Délka směny nesmí přesáhnout 12 hodin.", "Příliš dlouhá směna")
+    OVERLAP = ("Časová kolize s již naplánovanou směnou.", "Časová kolize")
+    REST = ("Směna porušuje minimální dobu odpočinku.", "Krátký odpočinek mezi směnami")
+    HOURS = ("Směna by překročila maximální týdenní dotaci.", "Překročení týdenního limitu")
+    POSITION = ("Nemáte kvalifikaci pro tuto pracovní pozici.", "Chybí kvalifikace pro pozici")
+
+    def __init__(self, message, label):
+        self.message = message
+        self.label = label
+
+
+def _hours(start, end):
+    return (end.astimezone(timezone.utc) - start.astimezone(timezone.utc)).total_seconds() / 3600
+
+
+def _weeks(shift):
+    week = get_week_start(shift.start_time)
+    while week < shift.end_time:
+        yield week
+        week += timedelta(days=7)
+
+
+class Availability:
+    """Load only relevant time ranges and qualifications, once for the group."""
+
+    def __init__(self, company, people, shifts):
+        self.rest = timedelta(hours=company.minimum_rest_hours)
+        self.maximum_hours = company.maximum_weekly_hours
+        self.positions = defaultdict(set)
+        self.schedules = defaultdict(list)
+        if not shifts or not people:
+            return
+
+        ids = [person.pk for person in people]
+        positions = {s.position_id for s in shifts if s.position_id}
+        if positions:
+            qualifications = Profile.objects.filter(
+                company=company, user_id__in=ids, positions__company=company, positions__pk__in=positions,
+            ).values_list('user_id', 'positions__pk')
+            for person_id, position_id in qualifications:
+                self.positions[person_id].add(position_id)
+
+        weeks = sorted({week for shift in shifts for week in _weeks(shift)})
+        if not weeks:
+            return
+        # The team picker has at most ten shifts per page, sometimes months
+        # apart. Keep its query bounded. The market may span many more weeks.
+        ranges = [(weeks[0], weeks[-1])] if len(ids) == 1 else [(week, week) for week in weeks]
+        window = Q()
+        for first, last in ranges:
+            window |= Q(
+                start_time__lt=(last + timedelta(days=7)).astimezone(timezone.utc) + self.rest,
+                end_time__gt=first.astimezone(timezone.utc) - self.rest,
+            )
+        schedule = company_shifts(company).filter(window, user_id__in=ids).values_list(
+            'user_id', 'pk', 'start_time', 'end_time',
+        )
+        for person_id, pk, start, end in schedule:
+            self.schedules[person_id].append((pk, start, end))
+
+    def conflict(self, user, shift, offered_shift=None):
+        start, end = shift.start_time, shift.end_time
+        if has_shift_length_violation(start, end):
+            return Conflict.LENGTH
+
+        schedule = self.schedules[user.pk]
+        if offered_shift:
+            schedule = [row for row in schedule if row[0] != offered_shift.pk]
+        if any(a < end and b > start for _, a, b in schedule):
+            return Conflict.OVERLAP
+        # No overlaps remain, so only check the gap to the nearer boundary.
+        for _, a, b in schedule:
+            gap = a - end if a >= end else start - b
+            if gap < self.rest:
+                return Conflict.REST
+
+        for week in _weeks(shift):
+            until = week + timedelta(days=7)
+            previous = sum(
+                _hours(max(a, week), min(b, until))
+                for _, a, b in schedule if a < until and b > week
+            )
+            if previous + _hours(max(start, week), min(end, until)) > self.maximum_hours:
+                return Conflict.HOURS
+        if shift.position_id and shift.position_id not in self.positions[user.pk]:
+            return Conflict.POSITION
+        return None
+
+    def error(self, user, shift, offered_shift=None):
+        reason = self.conflict(user, shift, offered_shift)
+        return reason.message if reason else None
+
+
+@dataclass(frozen=True)
+class Recipient:
+    pk: int
+    name: str
+    reason: str
+
+
+def prepare_recipients(company, colleagues, shifts):
+    if not shifts:
+        return
+    checks = Availability(company, colleagues, shifts)
+    labels = {u.pk: u.get_full_name() or get_company_login_name(u) for u in colleagues}
+    counts = Counter(name.casefold() for name in labels.values())
+    for person in colleagues:
+        if counts[labels[person.pk].casefold()] > 1:
+            labels[person.pk] += f" ({get_company_login_name(person)})"
+
+    for shift in shifts:
+        available, unavailable = [], []
+        for person in colleagues:
+            conflict = checks.conflict(person, shift)
+            group = unavailable if conflict else available
+            group.append(Recipient(person.pk, labels[person.pk], conflict.label if conflict else ''))
+        shift.recipients = available + unavailable
+        shift.available_count = len(available)
