@@ -1,5 +1,5 @@
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -40,6 +40,22 @@ class ExchangeTests(TestCase):
         self.assertIn('kvalifikaci', page[1].conflict_reason)
         self.assertEqual(self.client.get('/?hide_conflicts=1').context['market_total'], 1)
 
+    def test_market_actions_keep_only_market_filters_and_page(self):
+        shift = self.shift(240)
+        for day in range(10):
+            self.shift(1 + day * 24)
+        query = f'?date_from={timezone.localdate().isoformat()}&hide_conflicts=1&market_page=2'
+        page = self.client.get('/' + query)
+        self.assertEqual(page.context['market_shifts'].number, 2)
+        for action in ('request', 'cancel-request'):
+            path = f'/{action}/{shift.pk}/'
+            self.assertContains(page, f'action="{path}{query.replace("&", "&amp;")}"')
+            response = self.client.post(path + query + '&manager_employee=5&notice=7')
+            self.assertEqual(response.url, '/' + query)
+            page = self.client.get(response.url)
+            self.assertEqual(page.context['market_shifts'].number, 2)
+            self.assertEqual(page.context['market_shifts'][0], shift)
+
     def test_urgent_boundary_and_active_shift(self):
         started = self.shift(0)
         urgent = self.shift(24)
@@ -65,6 +81,58 @@ class ExchangeTests(TestCase):
         self.assertNotIn(shift, page.context['exchange_shifts'])
         self.assertNotContains(page, f'action="/offer/{shift.id}/"')
         self.assertFalse(self.client.get('/api/calendar-events/').json()[0]['extendedProps']['canOffer'])
+
+    def test_market_allows_only_the_counter_that_resolves_an_overlap(self):
+        shift = self.shift(48)
+        counter = self.shift(49, user=self.employee, status='assigned')
+        self.shift(96, user=self.employee, status='assigned')
+        page = self.client.get('/')
+        self.assertContains(page, f'action="/request/{shift.pk}/"')
+        self.assertNotContains(page, 'Bez protisměny')
+        self.assertEqual(page.context['market_shifts'][0].counter_choices, [counter])
+        self.client.post(f'/request/{shift.pk}/')
+        self.assertFalse(ShiftRequest.objects.exists())
+        self.client.post(f'/request/{shift.pk}/', {'offered_shift': counter.pk})
+        req = ShiftRequest.objects.get()
+        self.client.force_login(self.owner)
+        self.client.post(f'/approve/{req.pk}/')
+        req.refresh_from_db()
+        self.assertEqual(req.status, 'approved')
+
+    def test_invalid_counter_for_owner_is_not_sent(self):
+        shift = self.shift(24)
+        self.shift(72, status='assigned')
+        counter = self.shift(73, user=self.employee, status='assigned')
+        self.client.post(f'/request/{shift.pk}/', {'offered_shift': counter.pk})
+        self.assertFalse(ShiftRequest.objects.exists())
+        self.assertFalse(Notification.objects.exists())
+
+    def test_used_counter_closes_competing_requests_but_not_other_offers(self):
+        counter = self.shift(24, user=self.employee, status='assigned')
+        first, second, unrelated = self.shift(48), self.shift(72), self.shift(96)
+        for shift in (first, second):
+            self.client.post(f'/request/{shift.pk}/', {'offered_shift': counter.pk})
+        self.client.post(f'/request/{unrelated.pk}/')
+        self.client.force_login(self.owner)
+        winner = ShiftRequest.objects.get(shift=first)
+        self.client.post(f'/approve/{winner.pk}/')
+        self.assertEqual(ShiftRequest.objects.get(shift=first).status, 'approved')
+        other = ShiftRequest.objects.get(shift=second)
+        self.assertEqual(other.status, 'cancelled')
+        self.assertTrue(Notification.objects.filter(user=self.employee, shift_request=other).exists())
+        self.assertEqual(ShiftRequest.objects.get(shift=unrelated).status, 'pending')
+        self.client.force_login(self.employee)
+        self.client.post(f'/request/{second.pk}/')
+        self.assertTrue(ShiftRequest.objects.filter(shift=second, status='pending', offered_shift=None).exists())
+
+    def test_calendar_request_expires_at_earlier_counter_shift(self):
+        shift = self.shift(48)
+        counter = self.shift(24, user=self.employee, status='assigned')
+        self.client.post(f'/request/{shift.pk}/', {'offered_shift': counter.pk})
+        events = self.client.get('/api/calendar-events/').json()
+        props = next(e['extendedProps'] for e in events if e['id'] == shift.pk)
+        self.assertTrue(props['isRequested'])
+        self.assertEqual(datetime.fromisoformat(props['exchangeDeadline']), counter.start_time)
 
     def test_expired_counter_cannot_transfer_and_does_not_block_new_request(self):
         shift = self.shift(48)
@@ -126,6 +194,70 @@ class ExchangeTests(TestCase):
         self.assertFalse(self.client.get('/api/exchange-updates/').json()['items'])
         self.client.logout()
         self.assertEqual(self.client.get('/api/exchange-updates/').status_code, 302)
+
+    def test_live_market_detects_replacement_even_when_total_does_not_change(self):
+        shift = self.shift(48)
+        page = self.client.get('/?urgent=1')
+        before = self.client.get('/api/exchange-updates/').json()
+        self.assertEqual(before['marketVersion'], page.context['market_version'])
+        shift.status = 'assigned'
+        shift.save()
+        self.shift(72)
+        after = self.client.get('/api/exchange-updates/').json()
+        self.assertEqual(after['offers'], before['offers'])
+        self.assertNotEqual(after['marketVersion'], before['marketVersion'])
+
+    def test_request_after_withdrawal_returns_to_market(self):
+        shift = self.shift(48)
+        self.client.force_login(self.owner)
+        self.client.post(f'/cancel-offer/{shift.pk}/')
+        self.client.force_login(self.employee)
+        response = self.client.post(f'/request/{shift.pk}/?market_page=2')
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, '/?market_page=2')
+        self.assertFalse(ShiftRequest.objects.exists())
+
+    def test_request_for_a_rescheduled_offer_requires_a_new_confirmation(self):
+        shift = self.shift(48)
+        page = self.client.get('/')
+        revision = page.context['market_shifts'][0].offer_revision
+        self.assertContains(page, f'name="offer_revision" value="{revision}"')
+        event = self.client.get('/api/calendar-events/').json()[0]
+        self.assertEqual(event['extendedProps']['offerRevision'], revision)
+        shift.start_time += timedelta(hours=1)
+        shift.save()
+        self.client.post(f'/request/{shift.pk}/', {'offer_revision': revision})
+        self.assertFalse(ShiftRequest.objects.exists())
+        updated = self.client.get('/').context['market_shifts'][0]
+        self.client.post(f'/request/{shift.pk}/', {'offer_revision': updated.offer_revision})
+        self.assertTrue(ShiftRequest.objects.filter(shift=shift).exists())
+
+    def test_cancel_from_old_tab_does_not_cancel_new_bid(self):
+        shift = self.shift(48)
+        url = f'/cancel-request/{shift.pk}/'
+        self.client.post(f'/request/{shift.pk}/')
+        old = ShiftRequest.objects.get()
+        self.client.post(url, {'request_id': old.pk})
+        self.client.post(f'/request/{shift.pk}/')
+        new = ShiftRequest.objects.get(status='pending')
+        self.client.post(url, {'request_id': old.pk})
+        new.refresh_from_db()
+        self.assertEqual(new.status, 'pending')
+        page = self.client.get('/')
+        self.assertContains(page, f'name="request_id" value="{new.pk}"', count=2)
+        event = self.client.get('/api/calendar-events/').json()[0]
+        self.assertEqual(event['extendedProps']['requestId'], new.pk)
+
+    def test_changed_counter_requires_a_new_confirmation(self):
+        shift = self.shift(48)
+        counter = self.shift(96, user=self.employee, status='assigned')
+        page = self.client.get('/')
+        revision = page.context['exchange_shifts'][0].offer_revision
+        self.assertContains(page, f'data-revision="{revision}"')
+        counter.start_time += timedelta(hours=1)
+        counter.save()
+        self.client.post(f'/request/{shift.pk}/', {'offered_shift': counter.pk, 'counter_revision': revision})
+        self.assertFalse(ShiftRequest.objects.exists())
 
     def test_app_manifest_and_worker(self):
         manifest = json.loads(Path(finders.find('core/app.webmanifest')).read_text(encoding='utf-8'))

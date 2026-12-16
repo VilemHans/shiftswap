@@ -165,7 +165,11 @@ class CompanyAccessTests(TestCase):
         inactive = self.shift(self.colleague, self.a)
         Profile.objects.filter(user=self.colleague).update(is_active=False)
         call_command('send_shift_reminders', stdout=StringIO())
-        self.assertEqual(Notification.objects.get().user, self.employee)
+        # A public offer still belongs to the original employee until transferred.
+        self.assertCountEqual(
+            Notification.objects.values_list('user_id', 'shift_id'),
+            [(self.employee.pk, self.own.pk), (self.outside.pk, self.foreign.pk)],
+        )
         self.assertFalse(Shift.objects.filter(pk__in=[wrong.pk, inactive.pk], reminder_sent_at__isnull=False).exists())
 
     def test_invitation_only_targets_new_account_with_shared_email(self):

@@ -1,6 +1,7 @@
 from functools import wraps
 
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 from django.shortcuts import redirect
@@ -38,6 +39,13 @@ def company_required(view=None, *, redirect_operator=False):
         return view(request, *args, **kwargs)
 
     return checked
+
+
+def active_managers(company):
+    return User.objects.filter(
+        profile__company=company, profile__role='manager',
+        is_active=True, profile__is_active=True,
+    ).select_related('profile')
 
 
 def company_shifts(company):

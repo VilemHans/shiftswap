@@ -1,6 +1,7 @@
 """Exchange deadlines apply even if scheduled maintenance has not run yet."""
 from dataclasses import dataclass
 from datetime import timedelta
+from hashlib import blake2s
 
 from django.contrib.auth.models import User
 from django.db import transaction
@@ -10,6 +11,23 @@ from .models import Shift, ShiftRequest
 
 
 URGENT_WINDOW = timedelta(hours=24)
+OFFER_FIELDS = ('pk', 'user_id', 'start_time', 'end_time', 'position_id', 'note')
+
+
+def offer_revision(shift):
+    # A change marker for the confirmation dialog, independent of permissions.
+    row = tuple(getattr(shift, field) for field in OFFER_FIELDS)
+    return blake2s(repr(row).encode(), digest_size=16).hexdigest()
+
+
+def market_snapshot(offers):
+    # Two offers can replace one another between polls without changing the count.
+    version = blake2s(digest_size=16)
+    count = 0
+    rows = offers.order_by('pk').values_list(*OFFER_FIELDS).iterator()
+    for count, row in enumerate(rows, start=1):
+        version.update(repr(row).encode())
+    return count, version.hexdigest()
 
 
 def active_condition(now):

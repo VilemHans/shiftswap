@@ -177,7 +177,7 @@ function getCsrfToken() {
     return document.body.dataset.csrfToken || '';
 }
 
-function addModalAction(container, actionUrl, label, btnClasses, confirmText) {
+function addModalAction(container, actionUrl, label, btnClasses, confirmText, extraFields = {}) {
     const form = document.createElement('form');
     form.method = 'post';
     form.action = actionUrl;
@@ -190,6 +190,13 @@ function addModalAction(container, actionUrl, label, btnClasses, confirmText) {
     csrf.type = 'hidden';
     csrf.name = 'csrfmiddlewaretoken';
     csrf.value = getCsrfToken();
+    for (const [name, value] of Object.entries(extraFields)) {
+        const field = document.createElement('input');
+        field.type = 'hidden';
+        field.name = name;
+        field.value = value;
+        form.append(field);
+    }
     const button = document.createElement('button');
     button.type = 'submit';
     button.className = btnClasses;
@@ -305,7 +312,8 @@ function openShiftModal(eventObj, onEditTime) {
                 `/cancel-request/${props.shiftId}/`,
                 'Zrušit žádost',
                 'px-3 py-1.5 rounded bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-slate-200 dark:border-slate-700 text-xs font-medium transition shadow-2xs',
-                'Opravdu chcete zrušit svou žádost o tuto směnu?'
+                'Opravdu chcete zrušit svou žádost o tuto směnu?',
+                {request_id: props.requestId}
             );
         } else if (props.hasConflict) {
             addModalMessage(actionContainer, props.conflictReason || 'Směnu nelze převzít.',
@@ -315,7 +323,8 @@ function openShiftModal(eventObj, onEditTime) {
                 `/request/${props.shiftId}/`,
                 'Mám zájem o směnu',
                 'px-3 py-1.5 rounded bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs',
-                `Požádat o směnu ${props.dateStr} od kolegy ${props.owner}?`
+                `Požádat o směnu ${props.dateStr} od kolegy ${props.owner}?`,
+                {offer_revision: props.offerRevision}
             );
         }
     }
@@ -626,17 +635,29 @@ function initManagerShiftDateTime() {
         return parts;
     };
     const formatDate = parts => `${pad(parts.day)}.${pad(parts.month)}.${parts.year}`;
-    const millisFor = (parts, hour, minute) => {
-        if (!parts || hour === '' || minute === '') return null;
+    // Prague switches at whole hours. Resolve each hour once per selected day
+    // and omit missing or repeated hours that the local-time form cannot encode.
+    const hourCache = new Map();
+    const hourStart = (parts, hour) => {
         if (window.luxon && window.luxon.DateTime) {
             const value = window.luxon.DateTime.fromObject({
                 year: parts.year, month: parts.month, day: parts.day,
-                hour: Number(hour), minute: Number(minute), second: 0, millisecond: 0
+                hour, minute: 0
             }, {zone: 'Europe/Prague'});
-            return value.isValid ? value.toMillis() : null;
+            if (!value.isValid || value.hour !== hour || value.getPossibleOffsets().length !== 1) return null;
+            return value.toMillis();
         }
-        const value = new Date(parts.year, parts.month - 1, parts.day, Number(hour), Number(minute), 0, 0);
-        return Number.isNaN(value.getTime()) ? null : value.getTime();
+        const value = new Date(parts.year, parts.month - 1, parts.day, hour);
+        return value.getHours() === hour ? value.getTime() : null;
+    };
+    const millisFor = (parts, hour, minute) => {
+        if (!parts || hour === '' || minute === '') return null;
+        if (!hourCache.has(parts.iso)) {
+            if (hourCache.size >= 3) hourCache.delete(hourCache.keys().next().value);
+            hourCache.set(parts.iso, Array.from({length: 24}, (_, h) => hourStart(parts, h)));
+        }
+        const base = hourCache.get(parts.iso)[Number(hour)];
+        return base === null ? null : base + Number(minute) * 60000;
     };
     const isoDateForMillis = millis => {
         if (window.luxon && window.luxon.DateTime) {
@@ -721,11 +742,9 @@ function initManagerShiftDateTime() {
 
         Array.from(endFields.hour.options).forEach(option => {
             if (!option.value) return;
-            const hour = Number(option.value);
-            const hasAllowedMinute = validEndDate && Array.from(endFields.minute.options).some(minuteOption =>
-                minuteOption.value && dateTimeAllowed(endDate, hour, Number(minuteOption.value), startInfo)
-            );
-            option.disabled = !hasAllowedMinute;
+            const first = millisFor(endDate, option.value, 0);
+            option.disabled = !validEndDate || first === null
+                || first + 59 * 60000 <= startInfo.millis || first > startInfo.maxMillis;
         });
         if (endFields.hour.value && endFields.hour.selectedOptions[0]?.disabled) endFields.hour.value = '';
 
@@ -815,9 +834,14 @@ function initManagerShiftDateTime() {
         fields.error.hidden = true;
     };
     const update = () => {
-        const startDateChosen = Boolean(parseDate(startFields.date.value));
-        startFields.hour.disabled = !startDateChosen;
-        startFields.minute.disabled = !startDateChosen;
+        const startDate = parseDate(startFields.date.value);
+        startFields.hour.disabled = !startDate;
+        for (const option of startFields.hour.options) {
+            if (option.value) option.disabled = millisFor(startDate, option.value, 0) === null;
+        }
+        if (startFields.hour.selectedOptions[0]?.disabled) startFields.hour.value = '';
+        if (!startFields.hour.value) startFields.minute.value = '';
+        startFields.minute.disabled = !startFields.hour.value;
         const startInfo = currentStart();
         refreshEndChoices(startInfo);
         updateDisplay(startFields);
@@ -989,22 +1013,15 @@ function initShiftTemplateTimePickers() {
         if (duration <= 0) duration += 24 * 60;
         return duration > 0 && duration <= maxShiftMinutes;
     };
-    const clampEndToLegalMaximum = (force = false) => {
+    const clampEndToLegalMaximum = () => {
         const startMinutes = selectedMinutes(startPicker);
         const endMinutes = selectedMinutes(endPicker);
         if (startMinutes === null || endMinutes === null || durationAllowed(startMinutes, endMinutes)) return false;
-        if (
-            !force
-            && endMinutes === startMinutes
-            && endPicker.dataset.hourAwaitingMinute === 'true'
-        ) return false;
-
         const cappedMinutes = (startMinutes + maxShiftMinutes) % (24 * 60);
         const cappedHour = pad(Math.floor(cappedMinutes / 60));
         const cappedMinute = pad(cappedMinutes % 60);
         endPicker.querySelector('[data-template-hour]').value = cappedHour;
         endPicker.querySelector('[data-template-minute]').value = cappedMinute;
-        endPicker.dataset.minuteManuallyChosen = 'true';
         const value = `${cappedHour}:${cappedMinute}`;
         endPicker.querySelector('input[type="hidden"]').value = value;
         const display = endPicker.querySelector('[data-template-time-display]');
@@ -1014,12 +1031,20 @@ function initShiftTemplateTimePickers() {
         return true;
     };
     const close = picker => {
-        picker.querySelector('[data-template-time-panel]').hidden = true;
+        const panel = picker.querySelector('[data-template-time-panel]');
+        if (panel.hidden) return;
+        panel.hidden = true;
         picker.querySelector('[data-template-time-trigger]').setAttribute('aria-expanded', 'false');
+        // Discard an unfinished selection when the user clicks outside.
+        const [hour, minute] = picker.querySelector('input[type="hidden"]').value.split(':');
+        picker.querySelector('[data-template-hour]').value = hour;
+        picker.querySelector('[data-template-minute]').value = minute || '';
+        picker.querySelector('[data-template-minute]').disabled = !hour;
+        picker.querySelector('[data-template-time-error]').hidden = true;
+        if (picker === endPicker) refreshEndChoices();
     };
     const refreshEndChoices = () => {
         if (!endPicker) return;
-        clampEndToLegalMaximum();
         const startMinutes = selectedMinutes(startPicker);
         const endHour = endPicker.querySelector('[data-template-hour]');
         const endMinute = endPicker.querySelector('[data-template-minute]');
@@ -1032,12 +1057,14 @@ function initShiftTemplateTimePickers() {
             option.disabled = startMinutes !== null && !hasValidMinute;
         });
         endMinute.disabled = !endHour.value;
+        for (const option of endMinute.options) {
+            if (!option.value) continue;
+            option.disabled = !endHour.value
+                || !durationAllowed(startMinutes, Number(endHour.value) * 60 + Number(option.value));
+        }
+        if (endMinute.selectedOptions[0]?.disabled) endMinute.value = '';
     };
     const save = picker => {
-        if (picker === endPicker) {
-            clampEndToLegalMaximum(true);
-            picker.dataset.hourAwaitingMinute = 'false';
-        }
         const hidden = picker.querySelector('input[type="hidden"]');
         const hour = picker.querySelector('[data-template-hour]').value;
         const minute = picker.querySelector('[data-template-minute]').value;
@@ -1055,6 +1082,10 @@ function initShiftTemplateTimePickers() {
         display.classList.remove('is-placeholder');
         error.hidden = true;
         close(picker);
+        if (picker === startPicker) {
+            clampEndToLegalMaximum();
+            refreshEndChoices();
+        }
         return true;
     };
 
@@ -1081,40 +1112,27 @@ function initShiftTemplateTimePickers() {
             hourSelect.value = current[1];
             minuteSelect.value = current[2];
             minuteSelect.disabled = false;
-            picker.dataset.minuteManuallyChosen = 'true';
             const display = picker.querySelector('[data-template-time-display]');
             display.textContent = hidden.value;
             display.classList.remove('is-placeholder');
         }
         trigger.addEventListener('click', () => {
             pickers.filter(other => other !== picker).forEach(close);
-            panel.hidden = !panel.hidden;
-            trigger.setAttribute('aria-expanded', String(!panel.hidden));
-            if (!panel.hidden) {
-                hourSelect.focus();
-                revealPicker(panel);
-            }
+            if (!panel.hidden) return close(picker);
+            panel.hidden = false;
+            trigger.setAttribute('aria-expanded', 'true');
+            hourSelect.focus();
+            revealPicker(panel);
         });
         picker.querySelector('[data-template-time-done]').addEventListener('click', () => save(picker));
         hourSelect.addEventListener('change', () => {
-            if (hourSelect.value) {
-                minuteSelect.disabled = false;
-                if (picker.dataset.minuteManuallyChosen !== 'true') minuteSelect.value = '00';
-                if (picker === endPicker) picker.dataset.hourAwaitingMinute = 'true';
-            } else {
-                minuteSelect.disabled = true;
-                if (picker === endPicker) picker.dataset.hourAwaitingMinute = 'false';
-            }
+            minuteSelect.disabled = !hourSelect.value;
+            if (hourSelect.value && !minuteSelect.value) minuteSelect.value = '00';
             picker.querySelector('[data-template-time-error]').hidden = true;
-            if (picker === startPicker) refreshEndChoices();
             if (picker === endPicker) refreshEndChoices();
         });
         minuteSelect.addEventListener('change', () => {
-            if (minuteSelect.value) picker.dataset.minuteManuallyChosen = 'true';
-            if (picker === endPicker) picker.dataset.hourAwaitingMinute = 'false';
             picker.querySelector('[data-template-time-error]').hidden = true;
-            if (picker === startPicker) refreshEndChoices();
-            if (picker === endPicker) refreshEndChoices();
         });
     });
 
@@ -1381,6 +1399,8 @@ function initDashboardReturn() {
     }
     // Native formdata also fires for form.submit() after a confirmation dialog.
     document.addEventListener('formdata', event => {
+        const counter = event.target.querySelector('select[name="offered_shift"]');
+        if (counter?.value) event.formData.set('counter_revision', counter.selectedOptions[0].dataset.revision);
         if (event.target.closest('#dashboardMain, #shiftDetailModal, #drawerProfileForm, #shiftPreferences')) remember(event.target);
     });
     main.addEventListener('click', event => {

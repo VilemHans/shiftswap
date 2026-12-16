@@ -115,6 +115,20 @@ class Availability:
         reason = self.conflict(user, shift, offered_shift)
         return reason.message if reason else None
 
+    def resolving_counters(self, user, shift, choices):
+        # Only shifts in the affected weeks or rest window can remove a conflict.
+        weeks = list(_weeks(shift))
+        if not weeks:
+            return []
+        start = weeks[0].astimezone(timezone.utc) - self.rest
+        end = (weeks[-1] + timedelta(days=7)).astimezone(timezone.utc) + self.rest
+        return [
+            counter for counter in choices
+            if counter.end_time > start and counter.start_time < end
+            and not has_shift_length_violation(counter.start_time, counter.end_time)
+            and not self.conflict(user, shift, counter)
+        ]
+
 
 @dataclass(frozen=True)
 class Recipient:

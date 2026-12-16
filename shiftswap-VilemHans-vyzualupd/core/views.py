@@ -1,3 +1,5 @@
+from urllib.parse import urlencode
+
 from django.conf import settings
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
@@ -8,16 +10,18 @@ from . import notifications as inbox
 from .notifications import deliver as _notify
 from .availability import Availability, prepare_recipients
 from .exchange import (
-    URGENT_WINDOW, active_condition, active_requests, exchange_version, progress_for, team_condition,
+    URGENT_WINDOW, active_condition, active_requests, exchange_version, market_snapshot,
+    offer_revision, progress_for, team_condition,
 )
 from .audit import Kind, record
 from django.core.exceptions import PermissionDenied
 from .headers import CALENDAR_SCRIPTS
 from .security import clear_limit, digest, reserve, revoke_all
-from .access import company_required, company_requests, company_shifts, is_member, is_operator
+from .access import active_managers, company_required, company_requests, company_shifts, is_member, is_operator
 from django.contrib.auth.models import User
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core.paginator import Paginator
+from django.forms.utils import from_current_timezone
 from django.db import IntegrityError, connection, transaction
 from django.db.models import F, Q
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
@@ -195,12 +199,8 @@ def _close_other_invitations(winner):
 
 
 def _finalize_shift_request(shift_request, shift, performed_by):
-    offered_shift = None
-    if shift_request.offered_shift_id:
-        offered_shift = get_object_or_404(
-            company_shifts(shift.company).select_for_update(),
-            id=shift_request.offered_shift_id,
-        )
+    # approve_request locks both shifts before reading the request.
+    offered_shift = shift_request.offered_shift
 
     _lock_users(shift_request.offered_by, shift_request.accepted_by)
     if shift.start_time <= timezone.now():
@@ -257,6 +257,14 @@ def _finalize_shift_request(shift_request, shift, performed_by):
     shift_request.save(update_fields=request_update_fields)
     if shift_request.direct_offer:
         _close_other_invitations(shift_request)
+    if offered_shift:
+        # Both shifts changed owner. The winning request is already approved.
+        _cancel_pending_shift_requests(
+            offered_shift,
+            "Výměna zrušena",
+            "Protisměna už byla použita v jiné výměně.",
+            status='cancelled',
+        )
     _notify(shift_request.accepted_by, "Směna schválena", "Vaše žádost o směnu byla schválena.", exchange=shift_request)
     _notify(shift_request.offered_by, "Směna schválena", "Výměna směny byla schválena.", exchange=shift_request)
     _log_shift_action(
@@ -278,9 +286,11 @@ def _cancel_pending_shift_requests(shift, title, message, status='rejected'):
     pending = company_requests(shift.company).filter(
         Q(shift=shift) | Q(offered_shift=shift),
         status='pending',
-    ).select_for_update(of=('self',)).select_related('accepted_by', 'shift')
+    ).select_for_update(of=('self',)).select_related('accepted_by__profile', 'offered_by__profile', 'shift')
     for shift_request in pending:
         _notify(shift_request.accepted_by, title, message, exchange=shift_request)
+        if shift_request.offered_shift_id == shift.pk:
+            _notify(shift_request.offered_by, title, message, exchange=shift_request)
     pending.update(status=status)
 
 
@@ -348,8 +358,11 @@ def dashboard(request):
         shift for shift in user_shifts_all
         if shift.start_time > now and shift.status == 'assigned' and not shift.pending_direct_offers
     ]
+    for shift in exchange_shifts:
+        shift.offer_revision = offer_revision(shift)
 
     market_shifts_qs = _market_shifts(request.user, now)
+    market_count, market_version = market_snapshot(market_shifts_qs)
     date_from = _parse_local_date(request.GET.get('date_from'))
     date_to = _parse_local_date(request.GET.get('date_to'))
     raw_position_id = request.GET.get('position')
@@ -389,6 +402,13 @@ def dashboard(request):
     market_page = market_pages.get_page(inbox.page_for(
         market_source, shift_id, request.GET.get('market_page'), market_pages.per_page,
     ))
+    for shift in market_page:
+        if not shift.is_requested:
+            shift.offer_revision = offer_revision(shift)
+            shift.counter_choices = (
+                checks.resolving_counters(request.user, shift, exchange_shifts)
+                if shift.has_conflict else exchange_shifts
+            )
 
     # Manažerská data (zaměstnanci provozovny + čekající výměny v provozovně + log výměn)
     company_employees = []
@@ -489,7 +509,8 @@ def dashboard(request):
         'exchange_shifts': exchange_shifts,
         'market_shifts': market_page,
         'market_total': market_page.paginator.count,
-        'market_count': _market_shifts(request.user, now).count(),
+        'market_count': market_count,
+        'market_version': market_version,
         'market_filters_active': bool(date_from or date_to or raw_position_id or hide_conflicts or urgent_only),
         'urgent_only': urgent_only,
         'urgent_until': urgent_until,
@@ -497,6 +518,7 @@ def dashboard(request):
         'market_date_from': date_from,
         'market_date_to': date_to,
         'market_query_prefix': _pagination_query_prefix(request.GET, 'market_page'),
+        'market_return_query': _market_return_query(request.GET),
         'user_requested_shift_ids': user_requested_shift_ids,
         'pending_requests': pending_requests,
         'personal_exchanges': personal,
@@ -552,6 +574,12 @@ def _parse_int(value):
         return None
 
 
+def _market_return_query(params):
+    fields = ('date_from', 'date_to', 'position', 'hide_conflicts', 'urgent', 'market_page')
+    query = urlencode({key: params[key] for key in fields if params.get(key)})
+    return f'?{query}' if query else ''
+
+
 def _pagination_query_prefix(query_dict, param_name):
     params = query_dict.copy()
     params.pop(param_name, None)
@@ -578,8 +606,9 @@ def _parse_iso_param(value):
         dt = parse_datetime(value) or datetime.strptime(value.strip(), '%d.%m.%Y %H:%M')
         if not 1 < dt.year < 9999:
             return None
-        return timezone.make_aware(dt) if timezone.is_naive(dt) else dt
-    except (TypeError, ValueError, OverflowError):
+        # Match the create form: local wall times must identify one instant.
+        return from_current_timezone(dt)
+    except (TypeError, ValueError, OverflowError, ValidationError):
         return None
 
 
@@ -617,9 +646,9 @@ def calendar_events(request):
 
     pending = active_requests(company_requests(request.company), now).filter(
         Q(accepted_by=request.user) | Q(offered_by=request.user, direct_offer=True)
-    ).values_list('shift_id', 'accepted_by_id')
-    user_requested_shift_ids = {pk for pk, recipient in pending if recipient == request.user.pk}
-    direct_offer_ids = {pk for pk, recipient in pending if recipient != request.user.pk}
+    ).values_list('shift_id', 'accepted_by_id', 'pk', 'offered_shift__start_time')
+    requested = {pk: (bid, counter) for pk, recipient, bid, counter in pending if recipient == request.user.pk}
+    direct_offer_ids = {pk for pk, recipient, _, _ in pending if recipient != request.user.pk}
 
     market_shifts = []
     market_validation_context = None
@@ -667,7 +696,8 @@ def calendar_events(request):
         })
 
     for shift in market_shifts if not manager_calendar else []:
-        is_req = shift.id in user_requested_shift_ids
+        bid_id, counter_start = requested.get(shift.id, (None, None))
+        is_req = bid_id is not None
         conflict_reason = market_validation_context.error(request.user, shift)
         title_prefix = "Zažádáno" if is_req else "Volná"
         owner_name = get_company_login_name(shift.user) if shift.user else "Kolega"
@@ -683,15 +713,20 @@ def calendar_events(request):
             'extendedProps': {
                 'shiftId': shift.id,
                 'type': 'market_shift',
+                'offerRevision': offer_revision(shift),
                 'status': 'requested' if is_req else 'offered',
                 'statusLabel': 'Čeká na schválení' if is_req else 'K dispozici k převzetí',
                 'owner': owner_name,
                 'isOwner': False,
                 'note': shift.note or 'Bez poznámky',
                 'isRequested': is_req,
+                'requestId': bid_id,
                 'hasConflict': bool(conflict_reason),
                 'conflictReason': conflict_reason,
-                'exchangeDeadline': start_iso,
+                'exchangeDeadline': (
+                    timezone.localtime(counter_start).isoformat(timespec='seconds')
+                    if counter_start and counter_start < shift.start_time else start_iso
+                ),
                 'urgent': shift.start_time <= now + URGENT_WINDOW,
                 'dateStr': date_str,
             }
@@ -718,6 +753,8 @@ def move_calendar_shift(request, shift_id):
         shifts = company_shifts(request.company).select_for_update()
         _lock_sqlite_rows(shifts.filter(pk=shift_id), 'start_time')
         shift = get_object_or_404(shifts, id=shift_id)
+        if shift.start_time == start_time and shift.end_time == end_time:
+            return JsonResponse({'ok': True})
         _lock_users(shift.user)
         error = None
         if has_overlapping_shift(shift.user, start_time, end_time, exclude_shift_id=shift.id):
@@ -816,7 +853,10 @@ def offer_shift(request, shift_id):
 def cancel_offer(request, shift_id):
     with transaction.atomic():
         _acquire_sqlite_write_lock()
-        shift = get_object_or_404(company_shifts(request.company).select_for_update(), id=shift_id, user=request.user, status='offered')
+        shift = get_object_or_404(company_shifts(request.company).select_for_update(), id=shift_id, user=request.user)
+        if shift.status != 'offered' or shift.start_time <= timezone.now():
+            messages.info(request, "Nabídka už není na burze.")
+            return redirect('dashboard')
         shift.status = 'assigned'
         shift.save()
         _cancel_pending_shift_requests(
@@ -835,17 +875,18 @@ def cancel_offer(request, shift_id):
 def cancel_direct_offer(request, request_id):
     with transaction.atomic():
         _acquire_sqlite_write_lock()
-        pending = company_requests(request.company).filter(
-            offered_by=request.user, direct_offer=True, status='pending',
+        sent = company_requests(request.company).filter(
+            offered_by=request.user, direct_offer=True,
         )
-        anchor = get_object_or_404(pending, pk=request_id)
-        get_object_or_404(company_shifts(request.company).select_for_update(), pk=anchor.shift_id, user=request.user)
-        group = pending.filter(shift_id=anchor.shift_id)
+        anchor = get_object_or_404(sent, pk=request_id)
+        shift = get_object_or_404(company_shifts(request.company).select_for_update(), pk=anchor.shift_id)
+        group = active_requests(sent, timezone.now()).filter(shift_id=anchor.shift_id)
         if request.POST.get('all') != '1':
             group = group.filter(pk=request_id)
         offers = list(group.select_for_update(of=('self',)).select_related('accepted_by', 'shift'))
-        if not any(r.pk == request_id for r in offers):
-            raise Http404
+        if shift.user_id != request.user.pk or not any(r.pk == request_id for r in offers):
+            messages.info(request, "Tato nabídka už není aktivní.")
+            return redirect('dashboard')
         for offer in offers:
             offer.status = 'cancelled'
             offer.save(update_fields=['status'])
@@ -861,19 +902,26 @@ def cancel_direct_offer(request, request_id):
 @company_required
 @require_POST
 def request_shift(request, shift_id):
+    destination = reverse('dashboard') + _market_return_query(request.GET)
     with transaction.atomic():
         _acquire_sqlite_write_lock()
-        shift = get_object_or_404(company_shifts(request.company).select_for_update(), id=shift_id, status='offered')
+        shift = get_object_or_404(company_shifts(request.company).select_for_update(), id=shift_id)
+        if shift.status != 'offered':
+            messages.info(request, "Nabídka už není na burze. Žádost se neodeslala.")
+            return redirect(destination)
+        if 'offer_revision' in request.POST and request.POST['offer_revision'] != offer_revision(shift):
+            messages.warning(request, "Nabídka se změnila. Zkontrolujte nové údaje a požádejte o směnu znovu.")
+            return redirect(destination)
         if shift.user == request.user:
-            return redirect('dashboard')
+            return redirect(destination)
 
         if not _user_belongs_to_company(shift.user, request.company):
             messages.error(request, "Tato nabídka už není dostupná.")
-            return redirect('dashboard')
+            return redirect(destination)
 
         if shift.start_time <= timezone.now():
             messages.error(request, "Nabídka vypršela, směna už začala.")
-            return redirect('dashboard')
+            return redirect(destination)
 
         offered_shift = None
         offered_shift_id = request.POST.get('offered_shift')
@@ -883,21 +931,27 @@ def request_shift(request, shift_id):
                 id=_parse_int(offered_shift_id),
                 user=request.user,
             )
+            if 'counter_revision' in request.POST and request.POST['counter_revision'] != offer_revision(offered_shift):
+                messages.warning(request, "Protisměna se změnila. Zkontrolujte její údaje a vyberte ji znovu.")
+                return redirect(destination)
             if (
                 offered_shift.status != 'assigned'
                 or offered_shift.start_time <= timezone.now()
                 or offered_shift.company_id != shift.company_id
             ):
                 messages.error(request, "Protisměna musí být budoucí, přiřazená vám a ze stejné provozovny.")
-                return redirect('dashboard')
+                return redirect(destination)
 
             if has_shift_length_violation(offered_shift.start_time, offered_shift.end_time):
                 messages.error(request, "Protism\u011bna nesm\u00ed p\u0159es\u00e1hnout 12 hodin.")
-                return redirect('dashboard')
+                return redirect(destination)
         error = _shift_request_error(request.user, shift, offered_shift)
         if error:
             messages.error(request, f"Nelze zažádat o směnu: {error}")
-            return redirect('dashboard')
+            return redirect(destination)
+        if offered_shift and _shift_request_error(shift.user, offered_shift, shift):
+            messages.error(request, "Kolega nemůže tuto protisměnu převzít. Vyberte jinou směnu.")
+            return redirect(destination)
 
         # An earlier counter-shift can expire while the main offer remains open.
         ShiftRequest.objects.filter(
@@ -916,33 +970,39 @@ def request_shift(request, shift_id):
             created = False
         if not created:
             messages.info(request, "Žádost o tuto směnu již byla odeslána.")
-            return redirect('dashboard')
+            return redirect(destination)
 
         _notify(shift.user, "Nová žádost o směnu", f"{request.user.get_full_name() or get_company_login_name(request.user)} má zájem o vaši směnu {shift.time_range}.", exchange=shift_request)
     messages.success(request, "Žádost o převzetí směny byla odeslána.")
-    return redirect('dashboard')
+    return redirect(destination)
 
 
 @company_required
 @require_POST
 def cancel_request(request, shift_id):
+    destination = reverse('dashboard') + _market_return_query(request.GET)
     with transaction.atomic():
         _acquire_sqlite_write_lock()
         shift = get_object_or_404(company_shifts(request.company), id=shift_id)
-        shift_request = company_requests(request.company).select_for_update().filter(
+        pending = company_requests(request.company).select_for_update(of=('self',)).filter(
             shift=shift, accepted_by=request.user, status='pending', direct_offer=False,
-        ).first()
-        if shift_request:
-            shift_request.status = 'cancelled'
-            shift_request.save(update_fields=['status'])
-            _notify(
-                shift.user,
-                "Žádost o směnu stažena",
-                f"{request.user.get_full_name() or get_company_login_name(request.user)} stáhl žádost o vaši směnu.",
-                exchange=shift_request,
-            )
+        )
+        if 'request_id' in request.POST:
+            pending = pending.filter(pk=_parse_int(request.POST['request_id']))
+        shift_request = active_requests(pending, timezone.now()).first()
+        if not shift_request:
+            messages.info(request, "Původní žádost už byla vyřízena. Nic se nezměnilo.")
+            return redirect(destination)
+        shift_request.status = 'cancelled'
+        shift_request.save(update_fields=['status'])
+        _notify(
+            shift.user,
+            "Žádost o směnu stažena",
+            f"{request.user.get_full_name() or get_company_login_name(request.user)} stáhl žádost o vaši směnu.",
+            exchange=shift_request,
+        )
     messages.info(request, "Vaše žádost o směnu byla zrušena.")
-    return redirect('dashboard')
+    return redirect(destination)
 
 
 @company_required
@@ -950,16 +1010,26 @@ def cancel_request(request, shift_id):
 def approve_request(request, request_id):
     with transaction.atomic():
         _acquire_sqlite_write_lock()
-        # Lock the shared shift before individual offers to serialize acceptances.
+        # Two different offers may share a counter. Lock both shifts in stable
+        # order before locking requests, including those closed by the winner.
         scoped = company_requests(request.company)
-        ref = get_object_or_404(scoped.only('shift_id', 'offered_by_id', 'accepted_by_id'), pk=request_id)
+        ref = get_object_or_404(
+            scoped.only('shift_id', 'offered_shift_id', 'offered_by_id', 'accepted_by_id'), pk=request_id,
+        )
         is_manager = _is_manager(request.user)
         if request.user.pk not in (ref.offered_by_id, ref.accepted_by_id) and not is_manager:
             raise Http404
-        shift = get_object_or_404(company_shifts(request.company).select_for_update(), id=ref.shift_id)
+        shift_ids = {ref.shift_id}
+        if ref.offered_shift_id:
+            shift_ids.add(ref.offered_shift_id)
+        locked = company_shifts(request.company).filter(pk__in=shift_ids).order_by('pk').select_for_update(of=('self',))
+        shifts = {item.pk: item for item in locked}
+        if shifts.keys() != shift_ids:
+            raise Http404
+        shift = shifts[ref.shift_id]
         shift_request = get_object_or_404(
             scoped.select_for_update(of=('self',)).select_related('shift', 'offered_by', 'accepted_by', 'offered_shift'),
-            id=request_id, shift=shift,
+            id=request_id, shift=shift, offered_shift_id=ref.offered_shift_id,
         )
         if shift_request.status != 'pending':
             messages.info(request, "Tato výměna už byla vyřízena.")
@@ -991,12 +1061,9 @@ def approve_request(request, request_id):
                 shift_request.save(update_fields=['recipient_approved'])
                 if company.manager_approval_required:
                     _close_other_invitations(shift_request)
-                    manager = User.objects.filter(
-                        profile__role='manager',
-                        profile__is_active=True,
-                        is_active=True,
-                    ).filter(profile__company=company).first()
-                    _notify(manager, "Přímá nabídka čeká na schválení", "Kolega nabídku přijal; je potřeba finální schválení manažera.", exchange=shift_request)
+                    for manager in active_managers(company):
+                        _notify(manager, "Přímá nabídka čeká na schválení",
+                                "Kolega nabídku přijal; je potřeba finální schválení manažera.", exchange=shift_request)
                     messages.success(request, "Nabídka přijata; čeká na finální schválení manažera.")
                     return redirect('dashboard')
             elif is_manager and company.manager_approval_required:
@@ -1020,17 +1087,9 @@ def approve_request(request, request_id):
                 shift_request.owner_approved = True
                 shift_request.owner_approved_at = timezone.now()
                 shift_request.save(update_fields=['owner_approved', 'owner_approved_at'])
-                manager = User.objects.filter(
-                    profile__role='manager',
-                    profile__is_active=True,
-                    is_active=True,
-                ).filter(profile__company=company).first()
-                _notify(
-                    manager,
-                    "Žádost čeká na manažera",
-                    "Výměna směny potřebuje finální schválení manažera.",
-                    exchange=shift_request,
-                )
+                for manager in active_managers(company):
+                    _notify(manager, "Žádost čeká na manažera",
+                            "Výměna směny potřebuje finální schválení manažera.", exchange=shift_request)
                 messages.success(request, "Potvrzení vlastníkem směny bylo uložené; žádost čeká na manažera.")
                 return redirect('dashboard')
         elif is_manager and company.manager_approval_required and not shift_request.owner_approved:
@@ -1059,9 +1118,10 @@ def reject_request(request, request_id):
     with transaction.atomic():
         _acquire_sqlite_write_lock()
         shift_request = get_object_or_404(
-            company_requests(request.company).select_for_update(of=('self',)).select_related('shift', 'offered_by', 'accepted_by'),
+            company_requests(request.company).select_for_update(of=('self',)).select_related(
+                'shift', 'offered_shift', 'offered_by', 'accepted_by',
+            ),
             id=request_id,
-            status='pending',
         )
         is_manager = _is_manager_for_company(request.user, shift_request.shift.company)
         authorized = (
@@ -1071,6 +1131,9 @@ def reject_request(request, request_id):
         )
         if not authorized:
             messages.error(request, "Nemáte oprávnění zamítnout tuto žádost.")
+            return redirect('dashboard')
+        if shift_request.status != 'pending' or shift_request.exchange_deadline <= timezone.now():
+            messages.info(request, "Tato výměna už byla vyřízena nebo vypršela.")
             return redirect('dashboard')
 
         owner_withdrawing_approval = bool(
@@ -1675,6 +1738,7 @@ def exchange_updates(request):
     unread = Notification.objects.filter(user=request.user, is_read=False)
     latest = inbox.items_for(unread, 10)
     now = timezone.now()
+    market_count, market_version = market_snapshot(_market_shifts(request.user, now))
     visible = Q(offered_by=request.user) | Q(accepted_by=request.user)
     if _is_manager(request.user):
         visible |= team_condition(request.user)
@@ -1687,7 +1751,8 @@ def exchange_updates(request):
         'now': now,
         'unread': unread.count(),
         'items': list(latest),
-        'offers': _market_shifts(request.user, now).count(),
+        'offers': market_count,
+        'marketVersion': market_version,
     })
 
 

@@ -1,12 +1,11 @@
 """Remind the people who can still act before an exchange expires."""
 from datetime import timedelta
 
-from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
-from .access import company_requests
+from .access import active_managers, company_requests
 from .exchange import active_requests
 from .models import ShiftRequest
 from .notifications import deliver
@@ -35,10 +34,7 @@ def remind_pending():
             confirmed = req.recipient_approved if req.direct_offer else req.owner_approved
             if confirmed and company.manager_approval_required:
                 stage = 'manager'
-                recipients = User.objects.filter(
-                    profile__company=company, profile__role='manager',
-                    is_active=True, profile__is_active=True,
-                ).select_related('profile')
+                recipients = active_managers(company)
             elif req.direct_offer:
                 if confirmed:
                     continue

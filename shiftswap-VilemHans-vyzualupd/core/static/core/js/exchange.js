@@ -25,7 +25,6 @@ function exchangeTime() { return Date.now() + exchangeOffset; }
     let changes = 0;
     const unread = document.getElementById('liveUnread');
     const offers = document.getElementById('liveOffers');
-    const initialOffers = Number(offers.textContent);
     const decisions = document.getElementById('liveDecisions');
     let latest = Number(notices.dataset.latest);
     let busy = false;
@@ -37,7 +36,7 @@ function exchangeTime() { return Date.now() + exchangeOffset; }
         const now = exchangeTime();
         const actions = document.getElementById('modalActionContainer');
         if (Date.parse(actions?.dataset.deadline) <= now) {
-            actions.textContent = 'Směna už začala. Výměna není možná.';
+            actions.textContent = 'Směna nebo protisměna už začala. Výměna vypršela.';
             delete actions.dataset.deadline;
         }
         let expired = 0;
@@ -48,6 +47,14 @@ function exchangeTime() { return Date.now() + exchangeOffset; }
                 expired++;
             } else {
                 row.querySelector('.exchange-urgent').hidden = remaining > 86400000;
+                // The counter can start before the public offer expires.
+                const bid = row.querySelector('[data-bid-until]');
+                if (bid && Date.parse(bid.dataset.bidUntil) <= now) {
+                    delete bid.dataset.bidUntil;
+                    bid.textContent = 'Žádost vypršela';
+                    row.querySelector('.market-actions').remove();
+                    refresh.hidden = false;
+                }
             }
         }
         if (expired) {
@@ -345,7 +352,7 @@ function exchangeTime() { return Date.now() + exchangeOffset; }
                 item.textContent = state.offers;
                 if (item.matches('span')) item.hidden = !state.offers;
             }
-            if (state.offers !== initialOffers) refresh.hidden = false;
+            if (state.marketVersion !== refresh.dataset.version) refresh.hidden = false;
             const first = state.items[0];
             if (changes !== revision || notices.hasAttribute('aria-busy')) return;
             if (Number(count.textContent) !== state.unread) {

@@ -31,6 +31,7 @@
             </form>
         {% elif not req.direct_offer and req.accepted_by_id == user.pk %}
             <form method="post" action="{% url 'cancel_request' req.shift_id %}" data-confirm="Zrušit žádost o směnu?">
+                <input type="hidden" name="request_id" value="{{ req.pk }}">
                 {% csrf_token %}<button>Zrušit žádost</button>
             </form>
         {% elif req.progress.my_turn or not req.direct_offer %}

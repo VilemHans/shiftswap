@@ -97,6 +97,24 @@ class ConcurrentExchanges(TransactionTestCase):
         with ThreadPoolExecutor(max_workers=len(actions)) as pool:
             self.assertEqual(list(pool.map(submit, actions)), [302] * len(actions))
 
+    def test_two_owners_accept_the_same_counter(self):
+        from core.models import ShiftRequest
+
+        counter = self.shift(self.owner)
+        for day, person in enumerate(self.candidates[:2], start=2):
+            shift = self.shift(person, days=day, status='offered')
+            self.clients[self.owner.pk].post(f'/request/{shift.pk}/', {'offered_shift': counter.pk})
+        bids = ShiftRequest.objects.filter(offered_shift=counter)
+        self.assertEqual(bids.count(), 2)
+        self.race([(bid.offered_by_id, f'/approve/{bid.pk}/') for bid in bids])
+        winner = bids.get(status='approved')
+        loser = bids.get(status='cancelled')
+        counter.refresh_from_db()
+        self.assertEqual(counter.user_id, winner.offered_by_id)
+        self.assertEqual(winner.shift.user_id, self.owner.pk)
+        self.assertEqual(loser.shift.user_id, loser.offered_by_id)
+        self.assertEqual(loser.shift.status, 'offered')
+
     def direct_race(self, days):
         from core.models import ShiftRequest
 

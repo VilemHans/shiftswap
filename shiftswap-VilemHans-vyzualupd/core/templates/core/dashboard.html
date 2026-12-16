@@ -1,6 +1,6 @@
 {% extends "core/base.html" %}
 {% load core_tags static %}
-{% block extra_scripts %}<script defer src="{% static 'core/js/exchange.js' %}?v=mobile-20261216"></script>{% endblock %}
+{% block extra_scripts %}<script defer src="{% static 'core/js/exchange.js' %}?v=offers-20261216"></script>{% endblock %}
 
 {% block title %}Smart Shift-Swap — Správa a výměna směn{% endblock %}
 
@@ -210,7 +210,7 @@
                         <button class="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition">Použít filtry</button>
                     </div>
                 </form>
-                <p class="market-refresh" hidden>Nabídky se změnily. <button type="button" class="underline">Aktualizovat burzu</button></p>
+                <p class="market-refresh" data-version="{{ market_version }}" hidden>Nabídky se změnily. <button type="button" class="underline">Aktualizovat burzu</button></p>
                 {% if market_shifts %}
                     <div class="divide-y divide-slate-100 dark:divide-slate-800">
                         {% for shift in market_shifts %}
@@ -226,14 +226,14 @@
                                             </span>
                                             <span class="exchange-urgent" {% if not shift.urgent %}hidden{% endif %}>Záskok do 24 h</span>
                                             {% if shift.is_requested %}
-                                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                                                <span data-bid-until="{{ shift.bid.exchange_deadline|date:'c' }}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
                                                     <span class="w-1.5 h-1.5 rounded-full bg-amber-600"></span>
                                                     {% if shift.bid.progress.waiting_for_manager %}Čeká na manažera{% else %}Zažádáno o směnu{% endif %}
                                                 </span>
                                             {% elif shift.has_conflict %}
                                                 <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
                                                     <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                                                    {{ shift.conflict_reason }}
+                                                    {% if shift.counter_choices %}Pouze s protisměnou{% else %}{{ shift.conflict_reason }}{% endif %}
                                                 </span>
                                             {% else %}
                                                 <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
@@ -246,7 +246,7 @@
                                     </div>
                                 </div>
 
-                                <div class="market-actions{% if shift.has_conflict and not shift.is_requested %} conflict-only{% endif %} flex items-center gap-2 self-end sm:self-auto">
+                                <div class="market-actions{% if shift.has_conflict and not shift.is_requested and not shift.counter_choices %} conflict-only{% endif %} flex items-center gap-2 self-end sm:self-auto">
                                     {% if shift.is_requested %}
                                         <span class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-xs font-medium">
                                             <svg class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -255,9 +255,10 @@
                                             </svg>
                                             <span>Žádost odeslána</span>
                                         </span>
-                                        <form method="post" action="{% url 'cancel_request' shift.id %}" class="inline"
+                                        <form method="post" action="{% url 'cancel_request' shift.id %}{{ market_return_query }}" class="inline"
                                               data-confirm="Opravdu chcete zrušit svou žádost o tuto směnu?">
                                             {% csrf_token %}
+                                            <input type="hidden" name="request_id" value="{{ shift.bid.pk }}">
                                             <button type="submit"
                                                     class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 hover:border-rose-200 text-xs font-medium transition shadow-2xs">
                                                 <svg class="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -267,15 +268,20 @@
                                                 <span>Zrušit žádost</span>
                                             </button>
                                         </form>
-                                    {% elif not shift.has_conflict %}
-                                        <form method="post" action="{% url 'request_shift' shift.id %}" class="market-request"
+                                    {% elif not shift.has_conflict or shift.counter_choices %}
+                                        <form method="post" action="{% url 'request_shift' shift.id %}{{ market_return_query }}" class="market-request"
                                               data-confirm="Požádat o směnu {{ shift.time_range }} od kolegy {{ shift.user|company_login_name }}?" data-confirm-label="Odeslat žádost">
                                             {% csrf_token %}
-                                            {% if exchange_shifts %}
-                                            <select name="offered_shift" class="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 text-xs bg-white dark:bg-slate-800" title="Volitelná protisměna">
+                                            <input type="hidden" name="offer_revision" value="{{ shift.offer_revision }}">
+                                            {% if shift.counter_choices %}
+                                            <select name="offered_shift" class="px-2 py-1.5 rounded border border-slate-300 dark:border-slate-600 text-xs bg-white dark:bg-slate-800" aria-label="Protisměna" {% if shift.has_conflict %}required{% endif %}>
+                                                {% if shift.has_conflict %}
+                                                <option value="">Vyberte protisměnu</option>
+                                                {% else %}
                                                 <option value="">Bez protisměny</option>
-                                                {% for own_shift in exchange_shifts %}
-                                                <option value="{{ own_shift.id }}">{{ own_shift.time_range }}</option>
+                                                {% endif %}
+                                                {% for own_shift in shift.counter_choices %}
+                                                <option value="{{ own_shift.id }}" data-revision="{{ own_shift.offer_revision }}">{{ own_shift.time_range }}</option>
                                                 {% endfor %}
                                             </select>
                                             {% endif %}

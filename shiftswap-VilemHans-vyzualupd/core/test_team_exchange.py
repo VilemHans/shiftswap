@@ -110,6 +110,30 @@ class TeamExchangeTests(TestCase):
         self.client.post(f'/cancel-direct-offer/{pending.first().pk}/', {'all': '1'})
         self.assertFalse(pending.exists())
 
+    def test_old_tab_cannot_reject_or_withdraw_an_already_accepted_offer(self):
+        self.offer(self.jan)
+        req = self.accept(self.jan)
+        before = Notification.objects.count()
+        self.assertEqual(self.client.post(f'/reject/{req.pk}/').status_code, 302)
+        self.client.force_login(self.owner)
+        self.assertEqual(self.client.post(f'/cancel-direct-offer/{req.pk}/').status_code, 302)
+        req.refresh_from_db()
+        self.shift.refresh_from_db()
+        self.assertEqual(req.status, 'approved')
+        self.assertEqual(self.shift.user, self.jan)
+        self.assertEqual(Notification.objects.count(), before)
+
+    def test_expired_offer_is_not_reported_as_a_rejection(self):
+        self.offer(self.jan)
+        req = ShiftRequest.objects.get()
+        self.shift.start_time = timezone.now() - timedelta(minutes=5)
+        self.shift.save()
+        self.client.force_login(self.jan)
+        self.client.post(f'/reject/{req.pk}/')
+        req.refresh_from_db()
+        self.assertNotEqual(req.status, 'rejected')
+        self.assertFalse(Notification.objects.filter(user=self.owner).exists())
+
     def test_unavailable_first_responder_does_not_close_other_offers(self):
         self.offer(self.jan, self.petr)
         self.slot(self.jan, 1)
@@ -245,6 +269,47 @@ class TeamExchangeTests(TestCase):
         self.assertEqual(best.matches, ('Noční směna', 'Neděle', '8 h'))
         self.assertContains(page, 'Noční směna · Neděle · 8 h', count=1)
         self.assertContains(page, 'mezi kolegy se stejnou mírou shody', count=1)
+
+    def test_offered_shift_still_reminds_its_current_owner(self):
+        self.client.post(f'/offer/{self.shift.pk}/')
+        for _ in range(2):
+            call_command('send_shift_reminders', stdout=StringIO())
+        self.assertEqual(Notification.objects.filter(user=self.owner, shift=self.shift).count(), 1)
+
+    def test_muted_reminder_can_still_be_delivered_after_reenabling(self):
+        Profile.objects.filter(user=self.owner).update(muted_notifications=['reminder'])
+        call_command('send_shift_reminders', stdout=StringIO())
+        self.assertFalse(Notification.objects.exists())
+        self.shift.refresh_from_db()
+        self.assertIsNone(self.shift.reminder_sent_at)
+        Profile.objects.filter(user=self.owner).update(muted_notifications=[])
+        for _ in range(2):
+            call_command('send_shift_reminders', stdout=StringIO())
+        self.assertEqual(Notification.objects.get().shift_id, self.shift.pk)
+
+    def test_direct_and_public_confirmations_reach_all_active_local_managers(self):
+        self.company.manager_approval_required = True
+        self.company.save()
+        Profile.objects.filter(user=self.petr).update(role='manager')
+        other = Company.objects.create(name='Jiná firma')
+        for name, company, active, muted in (
+            ('foreign', other, True, []), ('inactive', self.company, False, []),
+            ('muted', self.company, True, ['exchange']),
+        ):
+            Profile.objects.create(user=User.objects.create_user(username=name), company=company,
+                                   role='manager', is_active=active, muted_notifications=muted)
+        self.offer(self.jan)
+        direct = self.accept(self.jan)
+        public = self.slot(self.owner, 48)
+        public.status = 'offered'
+        public.save()
+        self.client.post(f'/request/{public.pk}/')
+        bid = ShiftRequest.objects.get(shift=public)
+        self.client.force_login(self.owner)
+        self.client.post(f'/approve/{bid.pk}/')
+        for req in (direct, bid):
+            notified = Notification.objects.filter(shift_request=req, user__profile__role='manager')
+            self.assertCountEqual(notified.values_list('user_id', flat=True), [self.manager.pk, self.petr.pk])
 
     def test_reminders_are_idempotent_per_decision(self):
         self.company.manager_approval_required = True
