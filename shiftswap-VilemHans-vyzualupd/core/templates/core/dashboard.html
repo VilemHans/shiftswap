@@ -113,8 +113,8 @@
                                     {% endif %}
                                 </span>
                                 <span class="upcoming-note">{{ shift.note }}</span>
-                                <span class="upcoming-state{% if shift.pending_direct_offers or shift.status == 'offered' %} active-offer{% endif %}">
-                                    {% if shift.started %}Probíhá{% elif shift.pending_direct_offers %}Přímá nabídka{% elif shift.status == 'offered' %}Na burze{% else %}Přiřazeno{% endif %}
+                                <span class="upcoming-state{% if shift.pending_direct_offers or shift.pending_counter or shift.status == 'offered' %} active-offer{% endif %}">
+                                    {% if shift.started %}Probíhá{% elif shift.pending_direct_offers %}Přímá nabídka{% elif shift.pending_counter %}Protisměna{% elif shift.status == 'offered' %}Na burze{% else %}Přiřazeno{% endif %}
                                 </span>
                                 <span class="upcoming-toggle">{% if shift.started %}Detail{% else %}Výměna{% endif %}</span>
                             </summary>
@@ -134,16 +134,20 @@
                                         <button type="submit" class="border">{% if offers|length > 1 %}Stáhnout všem{% else %}Stáhnout nabídku{% endif %}</button>
                                     </form>
                                     {% endwith %}
+                                {% elif shift.pending_counter %}
+                                    <span>Směnu používáte jako protisměnu. Pro samostatnou nabídku nejdřív zrušte související žádosti v sekci Moje výměny.</span>
                                 {% elif shift.status == 'assigned' %}
                                     <form method="post" action="{% url 'offer_shift' shift.id %}" data-confirm="Nabídnout směnu {{ shift.time_range }} na burze?" data-confirm-label="Nabídnout">
                                         {% csrf_token %}
                                         <button type="submit" class="border">Nabídnout na burze</button>
+                                        <input type="hidden" name="shift_revision" value="{{ shift|shift_revision }}">
                                     </form>
                                     {% include "core/partials/_recipient_picker.html" %}
                                 {% elif shift.status == 'offered' %}
                                     <form method="post" action="{% url 'cancel_offer' shift.id %}">
                                         {% csrf_token %}
                                         <button type="submit" class="border">Vzít zpět</button>
+                                        <input type="hidden" name="shift_revision" value="{{ shift|shift_revision }}">
                                     </form>
                                 {% endif %}
                             </div>

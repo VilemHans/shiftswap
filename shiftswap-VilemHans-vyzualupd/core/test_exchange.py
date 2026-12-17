@@ -8,7 +8,7 @@ from django.contrib.staticfiles import finders
 from django.test import TestCase
 from django.utils import timezone
 
-from .exchange import close_expired_offers
+from .exchange import close_expired_offers, offer_revision
 from .models import Company, Notification, Position, Profile, Shift, ShiftRequest
 
 
@@ -206,6 +206,59 @@ class ExchangeTests(TestCase):
         after = self.client.get('/api/exchange-updates/').json()
         self.assertEqual(after['offers'], before['offers'])
         self.assertNotEqual(after['marketVersion'], before['marketVersion'])
+
+    def test_cannot_publish_or_send_a_rescheduled_shift_from_old_tab(self):
+        shift = self.shift(48, user=self.employee, status='assigned')
+        old = offer_revision(shift)
+        shift.start_time += timedelta(hours=1)
+        shift.save()
+        url = f'/offer/{shift.pk}/'
+        self.client.post(url, {'shift_revision': old, 'target_user': self.owner.pk})
+        self.assertFalse(ShiftRequest.objects.exists())
+        self.client.post(url, {'shift_revision': old})
+        shift.refresh_from_db()
+        self.assertEqual(shift.status, 'assigned')
+        self.assertFalse(Notification.objects.exists())
+        current = offer_revision(shift)
+        self.assertContains(self.client.get('/'), f'name="shift_revision" value="{current}"', count=2)
+        event = self.client.get('/api/calendar-events/').json()[0]
+        self.assertEqual(event['extendedProps']['shiftRevision'], current)
+        self.client.post(url, {'shift_revision': current})
+        shift.refresh_from_db()
+        self.assertEqual(shift.status, 'offered')
+        self.client.post(f'/cancel-offer/{shift.pk}/', {'shift_revision': old})
+        shift.refresh_from_db()
+        self.assertEqual(shift.status, 'offered')
+
+    def test_counter_already_sent_directly_is_unavailable_in_old_tab(self):
+        shift = self.shift(48)
+        counter = self.shift(96, user=self.employee, status='assigned')
+        self.client.post(f'/offer/{counter.pk}/', {'target_user': self.owner.pk})
+        self.assertNotIn(counter, self.client.get('/').context['exchange_shifts'])
+        self.client.post(f'/request/{shift.pk}/', {'offered_shift': counter.pk})
+        self.assertFalse(ShiftRequest.objects.filter(shift=shift).exists())
+        self.assertEqual(ShiftRequest.objects.get(shift=counter).status, 'pending')
+
+    def test_pending_counter_cannot_be_published_until_request_ends(self):
+        shift = self.shift(48)
+        counter = self.shift(96, user=self.employee, status='assigned')
+        self.client.post(f'/request/{shift.pk}/', {'offered_shift': counter.pk})
+        url = f'/offer/{counter.pk}/'
+        self.client.post(url)
+        counter.refresh_from_db()
+        self.assertEqual(counter.status, 'assigned')
+        self.client.post(url, {'target_user': self.owner.pk})
+        self.assertFalse(ShiftRequest.objects.filter(shift=counter).exists())
+        self.assertNotContains(self.client.get('/'), f'action="{url}"')
+        events = self.client.get('/api/calendar-events/').json()
+        props = next(e['extendedProps'] for e in events if e['id'] == counter.pk)
+        self.assertFalse(props['canOffer'])
+        self.assertTrue(props['counterPending'])
+        self.client.post(f'/cancel-request/{shift.pk}/')
+        self.assertContains(self.client.get('/'), f'action="{url}"')
+        self.client.post(url)
+        counter.refresh_from_db()
+        self.assertEqual(counter.status, 'offered')
 
     def test_request_after_withdrawal_returns_to_market(self):
         shift = self.shift(48)

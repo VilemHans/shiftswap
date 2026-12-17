@@ -376,6 +376,7 @@
                     </span>
                     <form method="post" action="{% url 'delete_shift' shift.id %}?{{ manager_shifts_query_prefix }}manager_shifts_page={{ company_shifts.number }}" class="manager-shift-delete-form" data-confirm="Smazat směnu {{ shift.time_range }} ({{ shift.user|company_login_name }})?" data-confirm-label="Smazat směnu">
                         {% csrf_token %}
+                        <input type="hidden" name="shift_revision" value="{{ shift|shift_revision }}">
                         <button type="submit">Smazat</button>
                     </form>
                 </div>

@@ -4,6 +4,9 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.utils import timezone
 
+from .availability import Availability, Conflict
+from .exchange import offer_revision
+from .forms import get_week_start, has_weekly_limit_violation
 from .models import Company, Notification, Profile, Shift, ShiftRequest, ShiftSwapLog
 
 
@@ -40,6 +43,51 @@ class CalendarChangeTests(TestCase):
         })
         self.assertEqual(response.status_code, 200)
         self.assert_unchanged()
+
+    def test_stale_manager_actions_preserve_newer_changes_and_requests(self):
+        old = offer_revision(self.shift)
+        self.shift.note = 'Změněná směna'
+        self.shift.save(update_fields=['note'])
+        data = {
+            'shift_revision': old,
+            'start': (self.start + timedelta(days=1)).isoformat(),
+            'end': (self.shift.end_time + timedelta(days=1)).isoformat(),
+        }
+        response = self.client.post(self.move_url, data)
+        self.assertEqual(response.status_code, 409)
+        self.client.post(f'/delete-shift/{self.shift.pk}/', data)
+        self.assert_unchanged()
+        current = offer_revision(self.shift)
+        self.assertContains(self.client.get('/'), f'name="shift_revision" value="{current}"')
+        event = self.client.get('/api/calendar-events/?all=1').json()[0]
+        self.assertEqual(event['extendedProps']['shiftRevision'], current)
+        data['shift_revision'] = current
+        self.assertEqual(self.client.post(self.move_url, data).status_code, 200)
+
+    def test_long_note_does_not_exceed_log_column(self):
+        self.shift.note = 'Dlouhá poznámka ' * 25
+        self.shift.save(update_fields=['note'])
+        self.client.post(f'/delete-shift/{self.shift.pk}/')
+        log = ShiftSwapLog.objects.get(action='deleted')
+        self.assertLessEqual(len(log.shift_summary), ShiftSwapLog._meta.get_field('shift_summary').max_length)
+        self.assertIn('Dlouhá poznámka', log.shift_summary)
+
+    def test_exact_weekly_limit_for_planning_and_exchange(self):
+        employee = self.shift.user
+        company = self.shift.company
+        monday = get_week_start(self.start) + timedelta(weeks=2, hours=8)
+        for day, minutes in enumerate((420, 450, 530, 530)):
+            start = monday + timedelta(days=day)
+            Shift.objects.create(company=company, user=employee, start_time=start,
+                                 end_time=start + timedelta(minutes=minutes))
+        friday = monday + timedelta(days=4)
+        proposal = Shift(company=company, start_time=friday, end_time=friday + timedelta(minutes=470))
+        checks = Availability(company, [employee], [proposal])
+        self.assertFalse(has_weekly_limit_violation(employee, friday, proposal.end_time))
+        self.assertIsNone(checks.conflict(employee, proposal))
+        proposal.end_time += timedelta(seconds=1)
+        self.assertTrue(has_weekly_limit_violation(employee, friday, proposal.end_time))
+        self.assertEqual(checks.conflict(employee, proposal), Conflict.HOURS)
 
     def test_calendar_rejects_nonexistent_local_start(self):
         response = self.client.post(self.move_url, {

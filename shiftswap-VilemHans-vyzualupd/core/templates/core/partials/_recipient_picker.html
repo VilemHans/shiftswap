@@ -1,7 +1,9 @@
+{% load core_tags %}
 {% if shift.recipients %}
 <form method="post" class="recipient-picker" action="{% url 'offer_shift' shift.id %}"
       data-confirm="Nabídnout směnu {{ shift.time_range }} vybranému kolegovi?" data-shift-time="{{ shift.time_range }}" data-confirm-label="Nabídnout">
     {% csrf_token %}
+    <input type="hidden" name="shift_revision" value="{{ shift|shift_revision }}">
     <input type="hidden" name="direct_offer" value="1">
     <fieldset>
         <legend>Přímá nabídka <span>Dostupní kolegové ({{ shift.available_count }} z {{ shift.recipients|length }})</span></legend>

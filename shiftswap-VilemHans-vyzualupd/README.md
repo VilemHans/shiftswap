@@ -1,10 +1,11 @@
-﻿# ShiftSwap
+# ShiftSwap
 
 ## Local development
 
-On Windows, run `start-local.ps1` from this directory. It checks the virtual
-environment and rebuilds it with `uv` when the configured Python has moved.
-The app opens at `http://127.0.0.1:8000`.
+On Windows, run `start-local.ps1` from this directory with Python 3.12+ or
+`uv` installed. It prepares the virtual environment, installs dependencies
+when needed and runs local SQLite migrations before starting the server.
+Open `http://127.0.0.1:8000` in your browser.
 
 For a manual setup, install the packages from `requirements.txt`, then start
 the server with debug mode explicitly enabled. In PowerShell:
@@ -15,6 +16,11 @@ $env:DJANGO_SECRET_KEY = 'local-development-only'
 python manage.py migrate
 python manage.py runlocal
 ```
+
+For a fresh local database, run `python create_demo_data.py` after migrations
+with the same debug settings. The login page then offers employee accounts
+and a company manager (`admin`). The demo script does not grant platform
+administrator privileges.
 
 The fallback secret is intended only for local development. Do not use it for a
 public deployment.

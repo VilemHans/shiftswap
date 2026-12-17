@@ -252,6 +252,8 @@ function openShiftModal(eventObj, onEditTime) {
 
         if (expired) {
             addModalMessage(actionContainer, 'Směna už začala.', 'text-xs text-slate-500');
+        } else if (props.counterPending) {
+            addModalMessage(actionContainer, 'Tato směna je protisměnou. Žádosti najdete v sekci Moje výměny.', 'text-xs text-slate-500');
         } else if (props.canOffer || props.directPending) {
             const direct = document.createElement('button');
             direct.type = 'button';
@@ -275,14 +277,16 @@ function openShiftModal(eventObj, onEditTime) {
                 `/offer/${props.shiftId}/`,
                 'Nabídnout na burze',
                 'px-3 py-1.5 rounded bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-medium transition shadow-2xs',
-                `Nabídnout směnu ${props.dateStr} na burze?`
+                `Nabídnout směnu ${props.dateStr} na burze?`,
+                {shift_revision: props.shiftRevision}
             );
         } else if (props.canCancelOffer) {
             addModalAction(actionContainer,
                 `/cancel-offer/${props.shiftId}/`,
                 'Vzít zpět',
                 'px-3 py-1.5 rounded bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-700 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-slate-700 text-xs font-medium transition shadow-2xs',
-                ''
+                '',
+                {shift_revision: props.shiftRevision}
             );
         }
     } else if (props.type === 'manager_shift') {
@@ -1589,6 +1593,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const shiftId = info.event.extendedProps.shiftId;
             const moveUrl = moveUrlTemplate.replace('/0/move/', `/${shiftId}/move/`);
             const formData = new FormData();
+            formData.append('shift_revision', info.event.extendedProps.shiftRevision);
             formData.append('start', info.event.startStr);
             if (info.event.endStr) formData.append('end', info.event.endStr);
             try {
@@ -1601,6 +1606,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 const result = await response.json();
                 if (!response.ok) {
                     info.revert();
+                    if (response.status === 409) calendarInstance.refetchEvents();
                     window.alert(result.error || 'Směnu se nepodařilo přesunout.');
                 } else {
                     calendarInstance.refetchEvents();

@@ -9,7 +9,7 @@ from django.utils.timezone import localtime, now
 
 from .access import company_shifts
 from .exchange import URGENT_WINDOW
-from .forms import get_week_start, has_shift_length_violation, weekly_preferences
+from .forms import elapsed_time, get_week_start, has_shift_length_violation, weekly_preferences
 from .models import Profile, ShiftTemplate, get_company_login_name
 
 
@@ -26,7 +26,7 @@ class Conflict(Enum):
 
 
 def _hours(start, end):
-    return (end.astimezone(timezone.utc) - start.astimezone(timezone.utc)).total_seconds() / 3600
+    return elapsed_time(start, end) / timedelta(hours=1)
 
 
 def _weeks(shift):
@@ -101,11 +101,12 @@ class Availability:
 
         for week in _weeks(shift):
             until = week + timedelta(days=7)
-            previous = sum(
-                _hours(max(a, week), min(b, until))
+            previous = sum((
+                elapsed_time(max(a, week), min(b, until))
                 for _, a, b in schedule if a < until and b > week
-            )
-            if previous + _hours(max(start, week), min(end, until)) > self.maximum_hours:
+            ), timedelta())
+            proposed = elapsed_time(max(start, week), min(end, until))
+            if previous + proposed > timedelta(hours=self.maximum_hours):
                 return Conflict.HOURS
         if shift.position_id and shift.position_id not in self.positions[user.pk]:
             return Conflict.POSITION

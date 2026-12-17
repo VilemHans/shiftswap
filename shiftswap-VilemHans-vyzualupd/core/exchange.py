@@ -11,7 +11,7 @@ from .models import Shift, ShiftRequest
 
 
 URGENT_WINDOW = timedelta(hours=24)
-OFFER_FIELDS = ('pk', 'user_id', 'start_time', 'end_time', 'position_id', 'note')
+OFFER_FIELDS = ('pk', 'user_id', 'start_time', 'end_time', 'position_id', 'note', 'status')
 
 
 def offer_revision(shift):

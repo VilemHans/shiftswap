@@ -1,7 +1,10 @@
 from datetime import time, timedelta
 from io import StringIO
+from smtplib import SMTPException
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.contrib.messages import get_messages
 from django.core import mail
 from django.core.management import call_command
 from django.test import TestCase
@@ -171,6 +174,26 @@ class CompanyAccessTests(TestCase):
             [(self.employee.pk, self.own.pk), (self.outside.pk, self.foreign.pk)],
         )
         self.assertFalse(Shift.objects.filter(pk__in=[wrong.pk, inactive.pk], reminder_sent_at__isnull=False).exists())
+
+    def test_invitation_failure_is_reported_and_employee_can_reset_password(self):
+        self.client.force_login(self.manager)
+        for index, result in enumerate([SMTPException('SMTP unavailable'), 0]):
+            email = f'invitee{index}@example.com'
+            with self.subTest(result=result), patch(
+                'django.core.mail.EmailMultiAlternatives.send', side_effect=[result],
+            ), self.assertLogs(level='ERROR'):
+                response = self.client.post('/employee/create/', {
+                    'username': f'invitee{index}', 'email': email,
+                })
+                employee = User.objects.get(profile__company=self.a, email=email)
+                self.assertTrue(employee.has_usable_password())
+                feedback = [str(m) for m in get_messages(response.wsgi_request)]
+                self.assertTrue(any('pozvánku se nepodařilo odeslat' in m for m in feedback), feedback)
+                self.assertFalse(any('pozvánka odeslána' in m for m in feedback))
+
+    def test_no_demo_logins_without_demo_accounts(self):
+        with self.settings(DEBUG=True):
+            self.assertNotContains(self.client.get('/login/'), 'data-demo-login=')
 
     def test_invitation_only_targets_new_account_with_shared_email(self):
         email = 'shared@example.com'

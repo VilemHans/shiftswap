@@ -92,7 +92,7 @@ def _demo_company_code():
         return ''
     profile = Profile.objects.filter(
         user__username__in=['jan', 'admin'],
-        company__isnull=False,
+        company__name='Centrála Praha',
     ).select_related('company').first()
     return profile.company.code if profile else ''
 
@@ -162,6 +162,14 @@ def _format_shift_times(shift):
     return start_iso, end_iso, date_str
 
 
+SHIFT_CHANGED = "Směna se mezitím změnila. Zkontrolujte aktuální údaje a zkuste to znovu."
+
+
+def _shift_changed(request, shift):
+    # Older clients omit the revision. Compare under the same lock as the write.
+    return 'shift_revision' in request.POST and request.POST['shift_revision'] != offer_revision(shift)
+
+
 def _log_shift_action(shift, action, performed_by, from_user=None, to_user=None):
     _, _, date_str = _format_shift_times(shift)
     note_part = f" ({shift.note})" if shift.note else ""
@@ -172,7 +180,7 @@ def _log_shift_action(shift, action, performed_by, from_user=None, to_user=None)
         from_user=from_user,
         to_user=to_user,
         performed_by=performed_by,
-        shift_summary=f"{date_str}{note_part}",
+        shift_summary=f"{date_str}{note_part}"[:ShiftSwapLog._meta.get_field('shift_summary').max_length],
     )
 
 
@@ -351,7 +359,9 @@ def dashboard(request):
         r for r in [*personal, *history]
         if (r.offered_by_id if r.direct_offer else r.accepted_by_id) == request.user.pk
     ]
+    counter_ids = {r.offered_shift_id for r in personal if r.accepted_by_id == request.user.pk and r.offered_shift_id}
     for shift in user_shifts_all:
+        shift.pending_counter = shift.pk in counter_ids
         shift.pending_direct_offers = offers_by_shift.get(shift.id, [])
         shift.started = shift.start_time <= now
     exchange_shifts = [
@@ -423,7 +433,7 @@ def dashboard(request):
     ).exclude(id=request.user.id).select_related('profile').order_by('first_name', 'last_name', 'profile__login_name')
     prepare_recipients(request.company, colleagues, [
         shift for shift in shifts_page
-        if not shift.started and shift.status == 'assigned' and not shift.pending_direct_offers
+        if not shift.started and shift.status == 'assigned' and not shift.pending_direct_offers and not shift.pending_counter
     ])
     manager_company = user_profile.company if is_manager else None
     if is_manager:
@@ -626,7 +636,7 @@ def calendar_events(request):
     ).order_by('start_time', 'pk')
     if manager_calendar:
         user_shifts_qs = user_shifts_qs.select_related('user__profile').only(
-            'start_time', 'end_time', 'note', 'status', 'user__username',
+            'start_time', 'end_time', 'note', 'status', 'position_id', 'user__username',
             'user__first_name', 'user__last_name', 'user__profile__login_name',
         )
         raw_employee_id = request.GET.get('employee')
@@ -646,9 +656,17 @@ def calendar_events(request):
 
     pending = active_requests(company_requests(request.company), now).filter(
         Q(accepted_by=request.user) | Q(offered_by=request.user, direct_offer=True)
-    ).values_list('shift_id', 'accepted_by_id', 'pk', 'offered_shift__start_time')
-    requested = {pk: (bid, counter) for pk, recipient, bid, counter in pending if recipient == request.user.pk}
-    direct_offer_ids = {pk for pk, recipient, _, _ in pending if recipient != request.user.pk}
+    ).values_list('shift_id', 'accepted_by_id', 'pk', 'offered_shift_id', 'offered_shift__start_time')
+    requested = {}
+    direct_offer_ids = set()
+    counter_ids = set()
+    for pk, recipient, bid, counter_id, counter_start in pending:
+        if recipient == request.user.pk:
+            requested[pk] = (bid, counter_start)
+            if counter_id:
+                counter_ids.add(counter_id)
+        else:
+            direct_offer_ids.add(pk)
 
     market_shifts = []
     market_validation_context = None
@@ -679,6 +697,7 @@ def calendar_events(request):
             'extendedProps': {
                 'shiftId': shift.id,
                 'type': 'manager_shift' if manager_calendar else 'my_shift',
+                'shiftRevision': offer_revision(shift),
                 'status': 'offered' if is_offered else 'assigned',
                 'statusLabel': status_label,
                 'exchangeDeadline': start_iso,
@@ -688,7 +707,9 @@ def calendar_events(request):
                 'isManagerEditable': manager_calendar,
                 'note': shift.note or 'Bez poznámky',
                 'position': shift.position_name or '',
-                'canOffer': shift.status == 'assigned' and not is_past and shift.pk not in direct_offer_ids,
+                'canOffer': (shift.status == 'assigned' and not is_past
+                             and shift.pk not in direct_offer_ids and shift.pk not in counter_ids),
+                'counterPending': not manager_calendar and shift.pk in counter_ids,
                 'directPending': not manager_calendar and shift.pk in direct_offer_ids,
                 'canCancelOffer': shift.status == 'offered' and not is_past,
                 'dateStr': date_str,
@@ -753,6 +774,8 @@ def move_calendar_shift(request, shift_id):
         shifts = company_shifts(request.company).select_for_update()
         _lock_sqlite_rows(shifts.filter(pk=shift_id), 'start_time')
         shift = get_object_or_404(shifts, id=shift_id)
+        if _shift_changed(request, shift):
+            return JsonResponse({'error': SHIFT_CHANGED}, status=409)
         if shift.start_time == start_time and shift.end_time == end_time:
             return JsonResponse({'ok': True})
         _lock_users(shift.user)
@@ -792,6 +815,9 @@ def offer_shift(request, shift_id):
     with transaction.atomic():
         _acquire_sqlite_write_lock()
         shift = get_object_or_404(company_shifts(request.company).select_for_update(), id=shift_id, user=request.user)
+        if _shift_changed(request, shift):
+            messages.warning(request, SHIFT_CHANGED)
+            return redirect('dashboard')
         if shift.start_time <= timezone.now():
             messages.error(request, "Směna už začala a nelze ji nabídnout.")
             return redirect('dashboard')
@@ -803,6 +829,11 @@ def offer_shift(request, shift_id):
             return redirect('dashboard')
         if ShiftRequest.objects.filter(shift=shift, status='pending').exists():
             messages.error(request, "Tato směna již má čekající žádost.")
+            return redirect('dashboard')
+        if active_requests(company_requests(request.company), timezone.now()).filter(
+            offered_shift=shift, accepted_by=request.user,
+        ).exists():
+            messages.error(request, "Směnu už používáte jako protisměnu. Nejdřív zrušte související žádosti.")
             return redirect('dashboard')
         urgent = shift.start_time <= timezone.now() + URGENT_WINDOW
         if 'target_user' in request.POST or 'direct_offer' in request.POST:
@@ -854,6 +885,9 @@ def cancel_offer(request, shift_id):
     with transaction.atomic():
         _acquire_sqlite_write_lock()
         shift = get_object_or_404(company_shifts(request.company).select_for_update(), id=shift_id, user=request.user)
+        if _shift_changed(request, shift):
+            messages.warning(request, SHIFT_CHANGED)
+            return redirect('dashboard')
         if shift.status != 'offered' or shift.start_time <= timezone.now():
             messages.info(request, "Nabídka už není na burze.")
             return redirect('dashboard')
@@ -942,6 +976,9 @@ def request_shift(request, shift_id):
                 messages.error(request, "Protisměna musí být budoucí, přiřazená vám a ze stejné provozovny.")
                 return redirect(destination)
 
+            if ShiftRequest.objects.filter(shift=offered_shift, direct_offer=True, status='pending').exists():
+                messages.error(request, "Protisměna je už nabídnutá přímo kolegovi. Nejdřív nabídku stáhněte.")
+                return redirect(destination)
             if has_shift_length_violation(offered_shift.start_time, offered_shift.end_time):
                 messages.error(request, "Protism\u011bna nesm\u00ed p\u0159es\u00e1hnout 12 hodin.")
                 return redirect(destination)
@@ -1375,6 +1412,9 @@ def update_shift(request, shift_id):
             shifts.select_for_update().select_related('company', 'user'),
             id=shift_id,
         )
+        if _shift_changed(request, shift):
+            messages.warning(request, SHIFT_CHANGED)
+            return _redirect_to_manager_panel(request)
 
         start_time = _parse_iso_param(request.POST.get('start_time', ''))
         end_time = _parse_iso_param(request.POST.get('end_time', ''))
@@ -1465,6 +1505,9 @@ def delete_shift(request, shift_id):
             company_shifts(request.company).select_for_update().select_related('company', 'user'),
             id=shift_id,
         )
+        if _shift_changed(request, shift):
+            messages.warning(request, SHIFT_CHANGED)
+            return _redirect_to_manager_panel(request)
         _cancel_pending_shift_requests(
             shift,
             "Žádost o směnu zrušena",
@@ -1865,9 +1908,10 @@ def activate_company(request, uidb64, token):
 def login_view(request):
     if not settings.DEBUG or request.META.get('REMOTE_ADDR') not in ('127.0.0.1', '::1'):
         return sign_in(request)
+    demo_code = _demo_company_code()
     return sign_in(request, demo={
-        'show_demo_login': True,
-        'demo_company_code': _demo_company_code(),
+        'show_demo_login': bool(demo_code),
+        'demo_company_code': demo_code,
         'test_company_code': _demo_test_company_code(),
     })
 

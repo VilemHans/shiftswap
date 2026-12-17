@@ -1,9 +1,13 @@
+from smtplib import SMTPException
+
 from django import forms
 from django.contrib.auth import authenticate
 from django.contrib.auth.forms import AuthenticationForm, PasswordResetForm
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.core.mail import send_mail
+from django.template.loader import render_to_string
 from django.utils import timezone
 from datetime import datetime, time, timedelta, timezone as datetime_timezone
 from .access import company_shifts, is_operator
@@ -75,6 +79,19 @@ class EmployeeInvitationForm(PasswordResetForm):
     def get_users(self, email):
         if self.employee.email == email and self.employee.is_active:
             yield self.employee
+
+    def send_mail(self, subject_template_name, email_template_name, context,
+                  from_email, to_email, html_email_template_name=None):
+        # PasswordResetForm suppresses delivery errors. Managers need feedback
+        # when an invitation fails so they can arrange another reset.
+        subject = ''.join(render_to_string(subject_template_name, context).splitlines())
+        html = render_to_string(html_email_template_name, context) if html_email_template_name else None
+        sent = send_mail(
+            subject, render_to_string(email_template_name, context), from_email,
+            [to_email], html_message=html, fail_silently=False,
+        )
+        if sent != 1:
+            raise SMTPException('The employee invitation was not accepted.')
 
 
 class CompanyAuthenticationForm(AuthenticationForm):
@@ -250,40 +267,43 @@ def get_week_start(value):
     return timezone.make_aware(monday.replace(tzinfo=None), timezone.get_current_timezone())
 
 
-def _elapsed_hours(start_time, end_time):
-    return (
-        end_time.astimezone(datetime_timezone.utc) - start_time.astimezone(datetime_timezone.utc)
-    ).total_seconds() / 3600
+def elapsed_time(start_time, end_time):
+    return end_time.astimezone(datetime_timezone.utc) - start_time.astimezone(datetime_timezone.utc)
 
 
 def has_shift_length_violation(start_time, end_time):
-    return end_time <= start_time or _elapsed_hours(start_time, end_time) > MAX_SHIFT_HOURS
+    return not timedelta(0) < elapsed_time(start_time, end_time) <= timedelta(hours=MAX_SHIFT_HOURS)
 
 
-def _hours_by_user(shifts, period_start, period_end):
-    # Read only the interval endpoints. Clip at both boundaries before
-    # converting to elapsed hours, including nights crossing a DST change.
+def _durations_by_user(shifts, period_start, period_end):
+    # Keep exact elapsed durations for limit checks, including across DST.
     intervals = shifts.filter(
         start_time__lt=period_end, end_time__gt=period_start,
     ).values_list('user_id', 'start_time', 'end_time')
     totals = {}
     for user_id, start, end in intervals.iterator():
-        hours = _elapsed_hours(max(start, period_start), min(end, period_end))
-        totals[user_id] = totals.get(user_id, 0) + hours
+        duration = elapsed_time(max(start, period_start), min(end, period_end))
+        totals[user_id] = totals.get(user_id, timedelta()) + duration
     return totals
 
 
 def get_team_hours_in_period(company, period_start, period_end):
-    return _hours_by_user(company_shifts(company), period_start, period_end)
+    totals = _durations_by_user(company_shifts(company), period_start, period_end)
+    return {pk: duration / timedelta(hours=1) for pk, duration in totals.items()}
 
 
-def get_hours_in_period(user, period_start, period_end, exclude_shift_id=None, company=None):
+def _duration_in_period(user, period_start, period_end, exclude_shift_id=None, company=None):
     qs = _employee_shifts(user)
     if company is not None:
         qs = qs.filter(company=company)
     if exclude_shift_id:
         qs = qs.exclude(id=exclude_shift_id)
-    return _hours_by_user(qs, period_start, period_end).get(user.pk, 0)
+    return _durations_by_user(qs, period_start, period_end).get(user.pk, timedelta())
+
+
+def get_hours_in_period(user, period_start, period_end, exclude_shift_id=None, company=None):
+    duration = _duration_in_period(user, period_start, period_end, exclude_shift_id, company)
+    return duration / timedelta(hours=1)
 
 
 def get_weekly_hours(user, week_start, exclude_shift_id=None):
@@ -300,8 +320,9 @@ def has_weekly_limit_violation(user, start_time, end_time, exclude_shift_id=None
         week_end = week_start + timedelta(days=7)
         proposed_start = max(start_time, week_start)
         proposed_end = min(end_time, week_end)
-        proposed_hours = _elapsed_hours(proposed_start, proposed_end)
-        if get_weekly_hours(user, week_start, exclude_shift_id) + proposed_hours > maximum:
+        proposed = elapsed_time(proposed_start, proposed_end)
+        existing = _duration_in_period(user, week_start, week_end, exclude_shift_id)
+        if existing + proposed > timedelta(hours=maximum):
             return True
         week_start = week_end
     return False
